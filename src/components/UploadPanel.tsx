@@ -20,11 +20,19 @@ import {
 interface UploadPanelProps {
   pages: PreparedPageImage[];
   onChangePages: (pages: PreparedPageImage[]) => void;
+  selectedModel: string;
+  onChangeModel: (model: string) => void;
   onTranscribeImages: () => Promise<void>;
   onParseRawText: (rawText: string) => void;
   isTranscribing: boolean;
   error: string | null;
 }
+
+const VISION_MODELS = [
+  { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen (Recommended — Fast & Cheap)" },
+  { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (Fast & Cheap)" },
+  { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash (Budget)" },
+];
 
 const SAMPLE_NOISY_SCORESHEET = `[Event "Home"]
 [Result "1-0"]
@@ -44,6 +52,8 @@ const SAMPLE_NOISY_SCORESHEET = `[Event "Home"]
 export function UploadPanel({
   pages,
   onChangePages,
+  selectedModel,
+  onChangeModel,
   onTranscribeImages,
   onParseRawText,
   isTranscribing,
@@ -221,10 +231,28 @@ export function UploadPanel({
                 ))}
               </div>
 
+              <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <label className="flex items-center gap-2 text-xs text-slate-400">
+                  <span className="shrink-0 font-medium">Vision Model:</span>
+                  <select
+                    value={selectedModel}
+                    onChange={(e) => onChangeModel(e.target.value)}
+                    disabled={isTranscribing}
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+                  >
+                    {VISION_MODELS.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
               <button
                 onClick={() => void onTranscribeImages()}
                 disabled={isTranscribing}
-                className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white shadow-lg hover:bg-emerald-500 disabled:opacity-60 transition"
+                className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white shadow-lg hover:bg-emerald-500 disabled:opacity-60 transition"
               >
                 {isTranscribing ? (
                   <>

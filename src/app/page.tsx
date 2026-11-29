@@ -28,6 +28,7 @@ const HISTORY_KEY = "chess_notation_analyzer_history_v1";
 
 export default function HomePage() {
   const [pages, setPages] = useState<PreparedPageImage[]>([]);
+  const [selectedModel, setSelectedModel] = useState<string>("gemini-4-hydrogen");
   const [scoresheet, setScoresheet] = useState<TranscribedScoresheet | null>(null);
   const [headers, setHeaders] = useState<PgnHeaders>(DEFAULT_PGN_HEADERS);
   const [lockedMoves, setLockedMoves] = useState<Map<number, string>>(new Map());
@@ -108,6 +109,7 @@ export default function HomePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           images: pages.map((p) => ({ base64: p.base64, mimeType: p.mimeType })),
+          model: selectedModel,
         }),
       });
       const data = await res.json();
@@ -233,6 +235,8 @@ export default function HomePage() {
         <UploadPanel
           pages={pages}
           onChangePages={setPages}
+          selectedModel={selectedModel}
+          onChangeModel={setSelectedModel}
           onTranscribeImages={handleTranscribeImages}
           onParseRawText={handleParseRawText}
           isTranscribing={isTranscribing}
