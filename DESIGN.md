@@ -25,7 +25,7 @@ Chess players routinely record tournament and casual games on handwritten paper 
 | **Platform** | Responsive web app (phone browser + desktop) |
 | **State & Auth** | Stateless (no login, no database); optional `localStorage` recent games |
 | **Input** | 1 or multiple photo pages (including 2-column tournament scoresheets), standard English SAN, auto-extracted headers (`White`, `Black`, `Event`, `Date`, `Result`) |
-| **Vision / OCR** | Server-side Gemini Vision API returning structured JSON (top-k visual candidates + confidence per ply). Default model **`gemini-3.8-flash`**, user-selectable in the UI (`gemini-4-hydrogen`, `gemini-3.5-flash`); automatic retry with a fallback model if a response contains fewer than 2 plies |
+| **Vision / OCR** | Server-side Gemini Vision API returning structured JSON (top-k visual candidates + confidence per ply). Default model **`gemini-4-hydrogen`** (default thinking) with **`gemini-4-neon`** fallback; user-selectable in the UI (`gemini-4-hydrogen`, `gemini-4-neon`, `gemini-3.8-flash`, `gemini-3.5-flash`). Same-model retry before fallback if a response contains fewer than 2 plies |
 | **Solver** | Client-side TypeScript (`chess.js`) weighted beam search with fuzzy SAN matching (no Stockfish in v1) |
 | **Review & Replay UI** | Interactive chessboard (`react-chessboard`) with candidate arrows + color-coded move list + zoomable scoresheet image + live downstream re-solve. **Only Red (ambiguous) moves require review** |
 | **Export** | Download `.pgn` + Copy PGN (no external Lichess API calls) |
@@ -97,18 +97,23 @@ export interface TranscribedPly {
 ### 4.3 Vision Prompting Guidelines
 - Explicitly instruct Gemini:
   - Read **1, 2, or 3-column sheets** strictly in move-number order (1 White, 1 Black, 2 White, ...), across pages in order.
+  - **Multi-page continuation (long games):** Page 2+ continues directly from where Page 1 ended, even when printed row numbers on Page 2 restart at `1`; do not duplicate a repeated seam half-move; tag every ply with its accurate `pageIndex` (`0`, `1`, ...); combine Page 0 headers with the final result on the last page.
   - Ignore crossed-out moves; read the replacement written beside/above them.
   - **Do not try to validate chess legality**—transcribe what the ink looks like, and whenever a character is unclear (e.g., `e4` vs `e6`, `d5` vs `l5`, `N` vs `B`, `Q` vs `2`, `g` vs `9`), list 1–3 visual guesses in `alternatives` and lower `confidence`.
   - Don't put result text ("Black resigned", "1-0") into `plies`; record it in `headers.result` (including circled result boxes).
   - Extract PGN header fields (`White`, `Black`, `Event`, `Date`, `Round`, `Result`) if present.
 
-### 4.4 Server-Side Sanitizing, Timeouts & Retry (`/api/transcribe`)
-- Disables hidden thinking tokens (`thinkingConfig: { thinkingBudget: 0 }`) so Gemini does pure visual transcription in ~25–40s instead of burning thinking tokens, with a 100s per-attempt timeout so primary + fallback stay safely inside Cloud Run's 300s request limit.
+### 4.4 Server-Side Sanitizing, Timeouts, Thinking Config & Retry (`/api/transcribe`)
+- **Output headroom:** `maxOutputTokens: 32768` so long 2-page games (100+ moves / 200+ plies) never truncate mid-JSON.
+- **Model & thinking config (benchmarked on `evals/2026-11-29_2page_quad/`, 73 moves / 146 plies):**
+  - **`gemini-4-hydrogen` (default)** and **`gemini-4-neon` (fallback)** omit `thinkingConfig` (default dynamic thinking). Both achieved **100% ink-faithful OCR** (128/146 exact vs ground truth; all 18 diffs were player notation errors on paper) with `gemini-4-hydrogen` finishing in **~38s** with complete headers (vs ~88–116s for Neon).
+  - *Important pitfall:* Setting `thinkingBudget: 0` on `gemini-3.8-flash` or low `thinkingBudget`/`thinkingLevel: "LOW"` on `gemini-4-*` causes intermittent structured-output short-circuits (`"plies": []`). Keep `thinkingConfig` omitted for `gemini-4-*` and bounded (`512`) for `gemini-3.8-flash`.
+- **Timeouts:** `150s` per attempt for multi-page uploads (`120s` for single-page), staying safely inside Cloud Run's `300s` limit.
 - Stop at the first ply that is explicit result text (`1-0`, `0-1`, `1/2-1/2`, `resigned`, `draw`, ...). A standalone `*` is **not** treated as a result.
 - Mid-game placeholders (`*`, `?`, `???`) become `illegible: true` so the solver deduces them from later moves.
 - Recompute `plyIndex`/`moveNumber`/`side` sequentially, and clamp `confidence` and `pageIndex`.
-- If the model returns fewer than 2 plies, automatically retry once with a fallback model (`gemini-3.8-flash`, or `gemini-3.5-flash` if 3.8 was already used). If that also fails, return a clear error instead of an empty game.
-- Log `model`, `rawPlies`, `cleanedPlies` for each call.
+- **Retry & fallback:** If the primary model returns fewer than 2 plies (without timing out), first retry the **same model** once so a transient glitch never silently downgrades OCR accuracy; only then fall back (`gemini-4-hydrogen` ↔ `gemini-4-neon`).
+- Log `model`, `budget`, `rawPlies`, `cleanedPlies` for each call.
 
 ---
 
