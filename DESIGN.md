@@ -102,7 +102,8 @@ export interface TranscribedPly {
   - Don't put result text ("Black resigned", "1-0") into `plies`; record it in `headers.result` (including circled result boxes).
   - Extract PGN header fields (`White`, `Black`, `Event`, `Date`, `Round`, `Result`) if present.
 
-### 4.4 Server-Side Sanitizing & Retry (`/api/transcribe`)
+### 4.4 Server-Side Sanitizing, Timeouts & Retry (`/api/transcribe`)
+- Disables hidden thinking tokens (`thinkingConfig: { thinkingBudget: 0 }`) so Gemini does pure visual transcription in ~25–40s instead of burning thinking tokens, with a 100s per-attempt timeout so primary + fallback stay safely inside Cloud Run's 300s request limit.
 - Stop at the first ply that is explicit result text (`1-0`, `0-1`, `1/2-1/2`, `resigned`, `draw`, ...). A standalone `*` is **not** treated as a result.
 - Mid-game placeholders (`*`, `?`, `???`) become `illegible: true` so the solver deduces them from later moves.
 - Recompute `plyIndex`/`moveNumber`/`side` sequentially, and clamp `confidence` and `pageIndex`.
@@ -229,7 +230,8 @@ flowchart TD
 ```text
 chess_annotations/
 ├── DESIGN.md
-├── README.md                   # Setup, tests, Cloud Run deploy steps
+├── README.md                   # Story, screenshots, setup, Cloud Run deploy steps
+├── docs/screenshots/           # Redacted README screenshots (excluded from Docker image)
 ├── Dockerfile                  # Multi-stage standalone build for Cloud Run
 ├── .dockerignore
 ├── .gitignore
