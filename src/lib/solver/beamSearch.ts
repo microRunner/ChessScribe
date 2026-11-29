@@ -1,4 +1,4 @@
-import { Chess, type Move } from "chess.js";
+import { Chess } from "chess.js";
 import type {
   CandidateMoveOption,
   PlyStatus,
@@ -6,12 +6,17 @@ import type {
   SolvedPly,
   TranscribedPly,
 } from "../types";
-import { scoreMove } from "./scorer";
+import { normalizeRawSan } from "./normalize";
+import { scoreMoveSan } from "./scorer";
 
 export interface SolverOptions {
   beamWidth?: number;
   maxTransitionsPerState?: number;
   ambiguityCostMargin?: number;
+  /** Optional prefix from a previous solve to skip re-solving unchanged earlier plies */
+  previousSolved?: SolvedGame;
+  /** Earliest ply index whose lock changed (enables prefix reuse for 0..changedFromPly-1) */
+  changedFromPly?: number;
 }
 
 interface PathStep {
@@ -47,9 +52,10 @@ export function solveScoresheet(
   lockedMoves: ReadonlyMap<number, string> = new Map(),
   options: SolverOptions = {}
 ): SolvedGame {
-  const beamWidth = options.beamWidth ?? 32;
-  const maxTransitionsPerState = options.maxTransitionsPerState ?? 6;
+  const beamWidth = options.beamWidth ?? 18;
+  const maxTransitionsPerState = options.maxTransitionsPerState ?? 5;
   const ambiguityCostMargin = options.ambiguityCostMargin ?? 0.35;
+  const beamPruneMargin = 2.6;
 
   const initialChess = new Chess();
   const initialFen = initialChess.fen();
@@ -65,66 +71,169 @@ export function solveScoresheet(
     };
   }
 
+  // Prefix-resume optimization: if the user locked a move at changedFromPly > 0
+  // and we have a previousSolved game whose prefix 0..changedFromPly-1 is unchanged,
+  // reuse that prefix and only run beam search from changedFromPly onward!
+  let startPly = 0;
+  let reusedPrefix: SolvedPly[] = [];
+  let startFen = initialFen;
+  let startCost = 0;
+
+  if (
+    options.previousSolved &&
+    typeof options.changedFromPly === "number" &&
+    options.changedFromPly > 0 &&
+    options.changedFromPly < options.previousSolved.plies.length
+  ) {
+    startPly = options.changedFromPly;
+    reusedPrefix = options.previousSolved.plies.slice(0, startPly);
+    startFen = options.previousSolved.plies[startPly].fenBefore;
+    startCost = reusedPrefix.reduce((sum, p) => sum + p.moveCost, 0);
+  }
+
   let beam: BeamState[] = [
     {
-      fen: initialFen,
-      totalCost: 0,
+      fen: startFen,
+      totalCost: startCost,
       steps: [],
     },
   ];
 
   let stoppedEarlyAtPly: number | undefined;
 
-  for (let t = 0; t < plies.length; t++) {
+  for (let t = startPly; t < plies.length; t++) {
     const ply = plies[t];
     const lockedSan = lockedMoves.get(ply.plyIndex);
     const nextCandidates: BeamState[] = [];
 
     for (const state of beam) {
       const chess = new Chess(state.fen);
-      const legalMoves = chess.moves({ verbose: true }) as Move[];
-      if (legalMoves.length === 0) {
-        continue;
-      }
 
       if (lockedSan) {
-        const matched = legalMoves.find((m) => m.san === lockedSan);
-        if (!matched) continue;
-        chess.move(matched);
-        const fenAfter = chess.fen();
-        nextCandidates.push({
-          fen: fenAfter,
-          totalCost: state.totalCost,
-          steps: [
-            ...state.steps,
-            {
-              plyIndex: ply.plyIndex,
-              san: matched.san,
-              from: matched.from,
-              to: matched.to,
-              promotion: matched.promotion,
-              fenBefore: state.fen,
-              fenAfter,
-              moveCost: 0,
-              reason: "Locked by user",
-              isExactOrTrivial: true,
-            },
-          ],
-        });
+        try {
+          const matched = chess.move(lockedSan);
+          if (matched) {
+            const fenAfter = chess.fen();
+            nextCandidates.push({
+              fen: fenAfter,
+              totalCost: state.totalCost,
+              steps: [
+                ...state.steps,
+                {
+                  plyIndex: ply.plyIndex,
+                  san: matched.san,
+                  from: matched.from,
+                  to: matched.to,
+                  promotion: matched.promotion,
+                  fenBefore: state.fen,
+                  fenAfter,
+                  moveCost: 0,
+                  reason: "Locked by user",
+                  isExactOrTrivial: true,
+                },
+              ],
+            });
+          }
+        } catch {
+          // lockedSan not legal in this branch
+        }
         continue;
       }
 
-      // Score all legal moves from this state
-      const scored = legalMoves.map((m) => ({
-        move: m,
-        ...scoreMove(m, ply),
+      // Fast path: if raw OCR is a high-confidence, unambiguous exact legal move,
+      // try chess.move(normRaw) + chess.move(normAlt) directly without generating all 35 legal moves!
+      // (chess.js rejects illegal moves and ambiguous SAN like "Nf3" when 2 knights can reach f3,
+      // so those automatically fall through to full legal-move scoring below.)
+      const normRaw = normalizeRawSan(ply.raw);
+      if (normRaw && !ply.illegible && (ply.confidence ?? 0.8) >= 0.7) {
+        try {
+          const exactMove = chess.move(normRaw);
+          if (exactMove) {
+            const fenAfter = chess.fen();
+            chess.undo();
+            nextCandidates.push({
+              fen: fenAfter,
+              totalCost: state.totalCost,
+              steps: [
+                ...state.steps,
+                {
+                  plyIndex: ply.plyIndex,
+                  san: exactMove.san,
+                  from: exactMove.from,
+                  to: exactMove.to,
+                  promotion: exactMove.promotion,
+                  fenBefore: state.fen,
+                  fenAfter,
+                  moveCost: 0,
+                  reason: "Exact match",
+                  isExactOrTrivial: true,
+                },
+              ],
+            });
+
+            // Also test any visual alternatives directly via chess.move()
+            const seenSans = new Set<string>([exactMove.san]);
+            for (let i = 0; i < ply.alternatives.length; i++) {
+              const normAlt = normalizeRawSan(ply.alternatives[i]);
+              if (!normAlt) continue;
+              try {
+                const altMove = chess.move(normAlt);
+                if (altMove && !seenSans.has(altMove.san)) {
+                  seenSans.add(altMove.san);
+                  const altFen = chess.fen();
+                  chess.undo();
+                  const altCost = 0.3 + i * 0.15;
+                  nextCandidates.push({
+                    fen: altFen,
+                    totalCost: state.totalCost + altCost,
+                    steps: [
+                      ...state.steps,
+                      {
+                        plyIndex: ply.plyIndex,
+                        san: altMove.san,
+                        from: altMove.from,
+                        to: altMove.to,
+                        promotion: altMove.promotion,
+                        fenBefore: state.fen,
+                        fenAfter: altFen,
+                        moveCost: altCost,
+                        reason: `Matched visual alternative "${ply.alternatives[i]}"`,
+                        isExactOrTrivial: false,
+                      },
+                    ],
+                  });
+                } else if (altMove) {
+                  chess.undo();
+                }
+              } catch {
+                // alternative not directly legal
+              }
+            }
+            continue;
+          }
+        } catch {
+          // Not directly legal or ambiguous — fall through to full move scoring
+        }
+      }
+
+      const legalSans = chess.moves();
+      if (legalSans.length === 0) {
+        continue;
+      }
+
+      // Score all legal SAN strings (much faster than verbose Move object allocation)
+      const scored = legalSans.map((san) => ({
+        san,
+        ...scoreMoveSan(san, ply),
       }));
 
       scored.sort((a, b) => a.cost - b.cost);
 
       // Keep top N transitions, or more if there's an illegible cell / close ties
       const bestMoveCost = scored[0].cost;
-      const limit = ply.illegible ? Math.min(legalMoves.length, 24) : maxTransitionsPerState;
+      const limit = ply.illegible
+        ? Math.min(legalSans.length, 32)
+        : maxTransitionsPerState;
 
       let kept = 0;
       for (const item of scored) {
@@ -133,7 +242,8 @@ export function solveScoresheet(
         if (kept >= 1 && bestMoveCost <= 0.05 && item.cost > 1.2) break;
         if (kept >= 3 && bestMoveCost <= 0.2 && item.cost > 1.8) break;
 
-        chess.move(item.move);
+        const moveObj = chess.move(item.san);
+        if (!moveObj) continue;
         const fenAfter = chess.fen();
         chess.undo();
 
@@ -144,10 +254,10 @@ export function solveScoresheet(
             ...state.steps,
             {
               plyIndex: ply.plyIndex,
-              san: item.move.san,
-              from: item.move.from,
-              to: item.move.to,
-              promotion: item.move.promotion,
+              san: moveObj.san,
+              from: moveObj.from,
+              to: moveObj.to,
+              promotion: moveObj.promotion,
               fenBefore: state.fen,
               fenAfter,
               moveCost: item.cost,
@@ -168,16 +278,24 @@ export function solveScoresheet(
     // Sort by cumulative cost
     nextCandidates.sort((a, b) => a.totalCost - b.totalCost);
 
-    // Deduplicate by normalized FEN, keeping lowest-cost path to each board state
+    // Deduplicate by normalized FEN, keeping lowest-cost path to each board state,
+    // and prune hopeless branches far behind the leading state for speed.
+    const bestNextCost = nextCandidates[0].totalCost;
     const bestByFen = new Map<string, BeamState>();
     const pruned: BeamState[] = [];
 
+    const recentIllegible =
+      ply.illegible || (t > 0 && plies[t - 1].illegible);
+    const effectiveBeamWidth = recentIllegible ? Math.max(beamWidth, 32) : beamWidth;
     for (const cand of nextCandidates) {
+      if (pruned.length >= 1 && cand.totalCost > bestNextCost + beamPruneMargin) {
+        break;
+      }
       const key = fenKey(cand.fen);
       if (!bestByFen.has(key)) {
         bestByFen.set(key, cand);
         pruned.push(cand);
-        if (pruned.length >= beamWidth) break;
+        if (pruned.length >= effectiveBeamWidth) break;
       }
     }
 
@@ -195,16 +313,15 @@ export function solveScoresheet(
   let ambiguousCount = 0;
   let autoFixedCount = 0;
 
-  const solvedPlies: SolvedPly[] = bestPath.steps.map((step, idx) => {
-    const ply = plies[idx];
+  const solvedTail: SolvedPly[] = bestPath.steps.map((step, localIdx) => {
+    const ply = plies[startPly + localIdx];
     const isLocked = lockedMoves.has(ply.plyIndex);
 
-    // Gather all moves used at this ply across competing surviving paths
+    // Gather all moves used at this ply across competing surviving paths ("fits" options)
     const survivingMoveMap = new Map<string, CandidateMoveOption>();
     for (const path of competingPaths) {
-      const pStep = path.steps[idx];
+      const pStep = path.steps[localIdx];
       if (!pStep) continue;
-      // Only include as direct alternative if it starts from the same board position as bestPath
       if (pStep.fenBefore !== step.fenBefore) continue;
       const existing = survivingMoveMap.get(pStep.san);
       if (!existing || path.totalCost < existing.pathTotalCost) {
@@ -221,30 +338,9 @@ export function solveScoresheet(
       }
     }
 
-    // Also add top local legal candidates (up to 4 total) for easy user inspection/override
-    const boardBefore = new Chess(step.fenBefore);
-    const localMoves = (boardBefore.moves({ verbose: true }) as Move[])
-      .map((m) => ({ move: m, ...scoreMove(m, ply) }))
-      .sort((a, b) => a.cost - b.cost);
-
-    const candidates: CandidateMoveOption[] = Array.from(survivingMoveMap.values()).sort(
-      (a, b) => a.pathTotalCost - b.pathTotalCost
-    );
-
-    for (const lm of localMoves) {
-      if (candidates.length >= 5) break;
-      if (survivingMoveMap.has(lm.move.san)) continue;
-      candidates.push({
-        san: lm.move.san,
-        from: lm.move.from,
-        to: lm.move.to,
-        promotion: lm.move.promotion,
-        moveCost: lm.cost,
-        pathTotalCost: bestTotalCost + lm.cost,
-        survivesToEnd: false,
-        reason: lm.reason,
-      });
-    }
+    const candidates: CandidateMoveOption[] = Array.from(
+      survivingMoveMap.values()
+    ).sort((a, b) => a.pathTotalCost - b.pathTotalCost);
 
     // Determine ply status
     let status: PlyStatus;
@@ -254,10 +350,8 @@ export function solveScoresheet(
       status = "locked";
     } else if (hasCompetingSurvivingMove || step.moveCost >= 2.2) {
       status = "ambiguous";
-      ambiguousCount++;
     } else if (!step.isExactOrTrivial || step.moveCost >= 0.25) {
       status = "auto_fixed";
-      autoFixedCount++;
     } else {
       status = "clean";
     }
@@ -282,6 +376,12 @@ export function solveScoresheet(
       candidates,
     };
   });
+
+  const solvedPlies = [...reusedPrefix, ...solvedTail];
+  for (const p of solvedPlies) {
+    if (p.status === "ambiguous") ambiguousCount++;
+    else if (p.status === "auto_fixed") autoFixedCount++;
+  }
 
   return {
     plies: solvedPlies,

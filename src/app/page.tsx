@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
-import { RotateCcw, History, Crown } from "lucide-react";
-import type { PgnHeaders, TranscribedScoresheet } from "@/lib/types";
+import React, { useEffect, useState } from "react";
+import { RotateCcw, History, Crown, Loader2, CheckCircle2 } from "lucide-react";
+import type { PgnHeaders, SolvedGame, TranscribedScoresheet } from "@/lib/types";
 import type { PreparedPageImage } from "@/lib/vision/imageUtils";
 import { solveScoresheet } from "@/lib/solver/beamSearch";
 import {
@@ -30,12 +30,16 @@ export default function HomePage() {
   const [pages, setPages] = useState<PreparedPageImage[]>([]);
   const [selectedModel, setSelectedModel] = useState<string>("gemini-4-hydrogen");
   const [scoresheet, setScoresheet] = useState<TranscribedScoresheet | null>(null);
+  const [solved, setSolved] = useState<SolvedGame | null>(null);
   const [headers, setHeaders] = useState<PgnHeaders>(DEFAULT_PGN_HEADERS);
   const [lockedMoves, setLockedMoves] = useState<Map<number, string>>(new Map());
   const [selectedPlyIndex, setSelectedPlyIndex] = useState<number>(-1);
   const [inspectCandidatesMode, setInspectCandidatesMode] = useState<boolean>(false);
+  const [hoveredCandidateSan, setHoveredCandidateSan] = useState<string | null>(null);
   const [activePageIndex, setActivePageIndex] = useState<number>(0);
   const [isTranscribing, setIsTranscribing] = useState<boolean>(false);
+  const [isRecalculating, setIsRecalculating] = useState<boolean>(false);
+  const [recalcToast, setRecalcToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [history, setHistory] = useState<SavedGameEntry[]>([]);
   const [showHistory, setShowHistory] = useState<boolean>(false);
@@ -50,11 +54,12 @@ export default function HomePage() {
     }
   }, []);
 
-  // Deterministic client-side beam search (re-runs instantaneously on any move lock!)
-  const solved = useMemo(() => {
-    if (!scoresheet) return null;
-    return solveScoresheet(scoresheet.plies, lockedMoves);
-  }, [scoresheet, lockedMoves]);
+  // Auto-dismiss recalculation toast
+  useEffect(() => {
+    if (!recalcToast) return;
+    const t = setTimeout(() => setRecalcToast(null), 3500);
+    return () => clearTimeout(t);
+  }, [recalcToast]);
 
   // Save solved PGN to localStorage history when a new sheet is solved
   const saveToHistory = (h: PgnHeaders, pgnText: string) => {
@@ -83,12 +88,13 @@ export default function HomePage() {
     setActivePageIndex(0);
 
     const initialSolved = solveScoresheet(sheet.plies);
-    const firstIssue = initialSolved.plies.find(
-      (p) => p.status === "ambiguous" || p.status === "auto_fixed"
+    setSolved(initialSolved);
+    const firstAmbiguous = initialSolved.plies.find(
+      (p) => p.status === "ambiguous"
     );
-    if (firstIssue) {
-      setSelectedPlyIndex(firstIssue.plyIndex);
-      setInspectCandidatesMode(firstIssue.status === "ambiguous");
+    if (firstAmbiguous) {
+      setSelectedPlyIndex(firstAmbiguous.plyIndex);
+      setInspectCandidatesMode(true);
     } else {
       setSelectedPlyIndex(initialSolved.plies.length - 1);
       setInspectCandidatesMode(false);
@@ -134,21 +140,91 @@ export default function HomePage() {
     applyScoresheet(sheet);
   };
 
-  const handleLockMove = (plyIndex: number, san: string) => {
-    setLockedMoves((prev) => {
-      const next = new Map(prev);
-      next.set(plyIndex, san);
-      return next;
+  const runRecalculate = (
+    sheet: TranscribedScoresheet,
+    nextLocks: Map<number, string>,
+    changedPlyIndex: number,
+    toastPrefix: string,
+    advanceToNextIssue: boolean
+  ) => {
+    setIsRecalculating(true);
+    setHoveredCandidateSan(null);
+
+    // Yield one frame so React paints the "Recalculating..." indicator immediately
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        const t0 = performance.now();
+        const nextSolved = solveScoresheet(sheet.plies, nextLocks, {
+          previousSolved: solved ?? undefined,
+          changedFromPly: changedPlyIndex,
+        });
+        const elapsedMs = Math.max(1, Math.round(performance.now() - t0));
+
+        setSolved(nextSolved);
+        setIsRecalculating(false);
+
+        const remCount = nextSolved.ambiguousCount;
+        setRecalcToast(
+          `${toastPrefix} • Recalculated in ${elapsedMs}ms (${
+            remCount === 0
+              ? "all ambiguities resolved!"
+              : `${remCount} left to review`
+          })`
+        );
+
+        if (advanceToNextIssue) {
+          const remainingAmbiguous = nextSolved.plies.filter(
+            (p) => p.status === "ambiguous"
+          );
+          const nextIssue =
+            remainingAmbiguous.find((p) => p.plyIndex > changedPlyIndex) ||
+            remainingAmbiguous[0];
+          if (nextIssue) {
+            setSelectedPlyIndex(nextIssue.plyIndex);
+            setInspectCandidatesMode(true);
+            setActivePageIndex(nextIssue.pageIndex);
+            return;
+          }
+        }
+        setInspectCandidatesMode(false);
+      }, 0);
     });
-    setInspectCandidatesMode(false);
+  };
+
+  const handleLockMove = (
+    plyIndex: number,
+    san: string,
+    advanceToNextIssue = false
+  ) => {
+    if (!scoresheet) return;
+    const nextLocks = new Map(lockedMoves);
+    nextLocks.set(plyIndex, san);
+    setLockedMoves(nextLocks);
+    const moveNum = Math.floor(plyIndex / 2) + 1;
+    const dot = plyIndex % 2 === 0 ? "." : "...";
+    runRecalculate(
+      scoresheet,
+      nextLocks,
+      plyIndex,
+      `Set ${moveNum}${dot} ${san}`,
+      advanceToNextIssue
+    );
   };
 
   const handleUnlockMove = (plyIndex: number) => {
-    setLockedMoves((prev) => {
-      const next = new Map(prev);
-      next.delete(plyIndex);
-      return next;
-    });
+    if (!scoresheet) return;
+    const nextLocks = new Map(lockedMoves);
+    nextLocks.delete(plyIndex);
+    setLockedMoves(nextLocks);
+    const moveNum = Math.floor(plyIndex / 2) + 1;
+    const dot = plyIndex % 2 === 0 ? "." : "...";
+    runRecalculate(
+      scoresheet,
+      nextLocks,
+      plyIndex,
+      `Unlocked ${moveNum}${dot}`,
+      false
+    );
   };
 
   const handleSelectPly = (plyIndex: number, autoInspect = false) => {
@@ -161,8 +237,10 @@ export default function HomePage() {
 
   const handleReset = () => {
     setScoresheet(null);
+    setSolved(null);
     setLockedMoves(new Map());
     setSelectedPlyIndex(-1);
+    setRecalcToast(null);
     setError(null);
   };
 
@@ -250,6 +328,20 @@ export default function HomePage() {
             solved={solved}
           />
 
+          {isRecalculating && (
+            <div className="flex items-center gap-2 rounded-xl border border-sky-500/40 bg-sky-500/10 px-3.5 py-2 text-xs font-medium text-sky-200">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />
+              <span>Recalculating downstream moves...</span>
+            </div>
+          )}
+
+          {!isRecalculating && recalcToast && (
+            <div className="flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-medium text-emerald-200">
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+              <span>{recalcToast}</span>
+            </div>
+          )}
+
           {scoresheet.warnings && scoresheet.warnings.length > 0 && (
             <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
               <strong>Notes:</strong> {scoresheet.warnings.join(" • ")}
@@ -263,9 +355,12 @@ export default function HomePage() {
                 plies={solved.plies}
                 selectedPlyIndex={selectedPlyIndex}
                 onSelectPly={(idx) => handleSelectPly(idx, false)}
-                onManualMoveOverride={handleLockMove}
+                onManualMoveOverride={(plyIdx, san) =>
+                  handleLockMove(plyIdx, san, true)
+                }
                 inspectCandidatesMode={inspectCandidatesMode}
                 onToggleInspectMode={setInspectCandidatesMode}
+                hoveredCandidateSan={hoveredCandidateSan}
               />
             </div>
 
@@ -276,6 +371,7 @@ export default function HomePage() {
                 onSelectPly={handleSelectPly}
                 onLockMove={handleLockMove}
                 onUnlockMove={handleUnlockMove}
+                onHoverCandidate={setHoveredCandidateSan}
               />
             </div>
 

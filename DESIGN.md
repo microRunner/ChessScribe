@@ -104,15 +104,12 @@ export interface TranscribedPly {
 
 ## 5. Stage 2: Deterministic Chess Solver (`chess.js` Weighted Beam Search)
 
-### 5.1 Core Algorithm
-Rather than greedily committing to a single move at ply $t$, the solver maintains a **beam** of the top $K$ (e.g., $K = 40$) legal game states as it steps from ply $0$ to ply $N-1$.
+### 5.1 Core Algorithm & Fast Path
+Rather than greedily committing to a single move at ply $t$, the solver maintains a **beam** of the top $K$ (e.g., $K = 18$, expanding to $32$ around illegible cells) legal game states as it steps from ply $0$ to ply $N-1$:
 
-At each ply $t$, for each surviving state $s$ in the beam:
-1. Generate all legal moves $M(s)$ using `chess.js` (`chess.moves({ verbose: true })`).
-2. Score every legal move $m \in M(s)$ against the transcribed ply `plies[t]` (see Cost Model below).
-3. Keep the best candidate transitions (e.g., top 6 per state, or all ties within a small margin) and push resulting `(nextState, cumulativeCost, moveRecord)` into the next beam.
-4. **Deduplicate** next beam states by normalized FEN (piece placement + turn + castling + en passant) — if two paths reach the exact same board position at ply $t$, keep the lower-cost path (while recording if an alternative path was close in cost).
-5. Prune the next beam to the top $K$ states by `cumulativeCost`.
+1. **Exact-Match Fast Path:** When `ply.raw` is high-confidence, not illegible, and unambiguous, attempt `chess.move(normalizedSan)` directly (skipping full legal-move generation). Because `chess.js` rejects both illegal moves and ambiguous SAN (e.g. `Nf3` when two knights can reach `f3`), any tricky ply automatically falls through to full beam expansion. This makes a 100-ply solve run in `< 100ms` client-side.
+2. **Full Expansion (Fallback):** Generate all legal moves $M(s)$ using `chess.js` (`chess.moves({ verbose: true })`), score every legal move against `plies[t]`, and keep the top candidates (using `move()`/`undo()` on a single `Chess` instance).
+3. **Deduplicate & Margin Prune:** Deduplicate next beam states by normalized FEN (piece placement + turn + castling + en passant), prune hopeless states far behind the leading cost (`cost > bestCost + 2.6`), and keep top $K$ states.
 
 ### 5.2 Why Lookahead Automatically Fixes Earlier Moves
 Suppose at Move 9 White wrote `Nf3` (ambiguous between `Ngf3` and `Ndf3`), or wrote `e4` instead of `e6`:
@@ -139,19 +136,17 @@ For a legal move $m$ (with canonical SAN like `Ngf3`, `Bxc6+`, `e6`) and transcr
 
 *(Low OCR `confidence` scales down the penalty of deviating from `raw`, so the solver trusts clear handwriting strongly and repairs blurry handwriting more readily.)*
 
-### 5.4 Detecting Remaining Ambiguities & Flagging Plies
-After reaching ply $N-1$, inspect the surviving top paths in the final beam:
-- **Best path** = lowest `cumulativeCost`.
-- **Competing paths** = any distinct legal path within `costDelta <= 1.5` of the best path.
-- Each ply in the result is tagged with a status:
-  - **`clean` (Green):** Exact match (or trivial `x`/`+` normalization) and all top surviving paths agree on this move.
-  - **`auto_fixed` (Amber):** Solver repaired a typo/illegible cell or resolved an ambiguity via lookahead, and all top surviving paths agree—user can optionally inspect/override.
-  - **`ambiguous` (Red):** Multiple surviving paths disagree at this ply (e.g., two knights could both move to `f3` and neither moved again), OR the best move had a high repair cost (`>= 2.5`) with low confidence—user should pick visually.
+### 5.4 Detecting Remaining Ambiguities & HITL Review Policy
+After reaching ply $N-1$, inspect the surviving top paths in the final beam (`costDelta <= 0.35` of the best path):
+- **`clean` (Green):** Exact match (or trivial `x`/`+` normalization) and all top surviving paths agree.
+- **`auto_fixed` (Yellow/Amber):** Solver repaired a typo/illegible cell or resolved an ambiguity via lookahead, and all top surviving paths agree. **Does NOT require explicit HITL review**—subtly marked in the move list so the user can optionally click and override it anytime.
+- **`ambiguous` (Red):** Multiple surviving paths disagree at this ply, OR the best move had a high repair cost (`>= 2.2`). **Only Red plies enter the HITL Review Queue.**
 
-### 5.5 User-Locked Overrides & Live Re-Solve
-When the user clicks an alternative move (or plays a move directly on the chessboard) at ply $t$:
+### 5.5 User-Locked Overrides & Live Downstream Recalculation
+When the user clicks a candidate option, picks any other legal move from the dropdown, or drags a piece on the board at ply $t$:
 - That ply is added to `lockedMoves: Map<plyIndex, san>`.
-- The solver re-runs instantaneously (forcing `lockedMoves.get(t)` at ply $t$ with cost `0`) and updates all downstream plies and statuses live.
+- The UI immediately shows a **"Recalculating downstream moves..."** indicator, re-runs the fast solver (`< 100ms`), displays a confirmation toast with timing and remaining red count, and automatically jumps & scrolls to the next remaining Red ambiguity.
+- Fixing an earlier move recalculates all downstream moves and often resolves later ambiguities automatically.
 
 ---
 
@@ -162,14 +157,12 @@ When the user clicks an alternative move (or plays a move directly on the chessb
 - **Mobile:** Stacked layout with Board pinned at top, Move List / Disambiguation card below, and a quick toggle drawer for the original Scoresheet photo.
 
 ### 6.2 Key Visual Features
-1. **Board Candidate Arrows:** When an `ambiguous` or `auto_fixed` ply is selected, the board shows the position *before* that move with color-coded arrows:
-   - **Green arrow:** Currently selected / top-ranked move
-   - **Amber / Blue arrows:** Competing legal candidates
-2. **Inline Disambiguation Card:** Above/inside the move list for the selected ply:
-   - Shows `OCR read: "Nf3" (alt: "Bf3")`
-   - Clickable candidate chips (e.g., `Ngf3` | `Ndf3` | `Bf3`) showing whether each choice keeps the rest of the game legal.
-   - Option to **drag a piece on the board** to manually force any legal move at that ply.
-   - "Jump to Next Issue" button to step quickly through all Red/Amber plies.
+1. **Board Candidate Arrows (Synced with Chips):** When reviewing a ply in **Pick Move (`BEFORE`)** mode, the board shows the position *before* that move with color-coded arrows matching **only the `fits` (surviving) candidate buttons**. Hovering a candidate button dims other arrows and highlights that move's squares. A **Pick Move / Result** toggle switches clearly between `BEFORE` and `AFTER` states.
+2. **Guided HITL Review Card (Red-Only Queue):**
+   - Shows `Review 1/N` stepper (`<` / `>`) cycling **only through Red (`ambiguous`) plies**, plus a **Confirm & Next** button.
+   - Displays `Sheet: "Rxg5"` + color-matched **`fits`** candidate buttons, plus an **`Other legal move...`** dropdown (and drag-a-piece on the board) for any other legal move.
+   - Auto-scrolls the 2-column move list smoothly to keep the active ply centered.
+   - Shows a live **"Recalculating downstream moves..."** spinner and confirmation toast whenever a move is locked or unlocked.
 3. **Zoomable Scoresheet Viewer:** Pan/zoom controls and page tabs (`Page 1`, `Page 2`, ...) so the user can visually double-check their handwriting against the move list.
 4. **Visual Game Replay:** Standard controls (`|<`, `<`, `Play/Pause`, `>`, `>|`, `Flip Board`) + keyboard arrow navigation (`←` / `→`).
 5. **Editable PGN Headers:** Collapsible header bar to review/edit `White`, `Black`, `Event`, `Site`, `Date`, `Round`, and `Result`.

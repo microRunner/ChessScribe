@@ -122,13 +122,12 @@ function scoreAgainstToken(
 }
 
 /**
- * Scores a legal chess.js Move against a transcribed ply (raw + alternatives + confidence + illegible).
+ * Scores a legal SAN string against a transcribed ply (raw + alternatives + confidence + illegible).
  */
-export function scoreMove(
-  legalMove: Move,
+export function scoreMoveSan(
+  legalSan: string,
   ply: TranscribedPly
 ): MoveScoreResult {
-  const legalSan = legalMove.san;
 
   // If the cell was marked illegible or blank, allow any legal move with a uniform moderate cost
   // so subsequent plies can uniquely determine what was played.
@@ -184,4 +183,14 @@ export function scoreMove(
   }
 
   return best;
+}
+
+/**
+ * Convenience wrapper for chess.js Move objects.
+ */
+export function scoreMove(
+  legalMove: Move,
+  ply: TranscribedPly
+): MoveScoreResult {
+  return scoreMoveSan(legalMove.san, ply);
 }

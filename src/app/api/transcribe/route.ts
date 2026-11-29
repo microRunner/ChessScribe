@@ -87,29 +87,37 @@ export async function POST(req: NextRequest) {
     const cleanedPlies: TranscribedPly[] = [];
 
     for (const p of rawPlies) {
-      if (isGameResultText(p.raw || "")) {
+      const rawStr = (p.raw || "").trim();
+      if (isGameResultText(rawStr)) {
         break;
       }
+      const isPlaceholder = rawStr === "*" || rawStr === "?" || rawStr === "???";
       const idx = cleanedPlies.length;
       cleanedPlies.push({
         plyIndex: idx,
         moveNumber: Math.floor(idx / 2) + 1,
         side: idx % 2 === 0 ? "w" : "b",
-        raw: (p.raw || "").trim(),
+        raw: isPlaceholder ? "" : rawStr,
         alternatives: Array.isArray(p.alternatives)
           ? p.alternatives.map((a) => String(a).trim()).filter(Boolean)
           : [],
         confidence:
           typeof p.confidence === "number"
             ? Math.max(0, Math.min(1, p.confidence))
+            : isPlaceholder
+            ? 0.1
             : 0.8,
-        illegible: Boolean(p.illegible),
+        illegible: Boolean(p.illegible) || isPlaceholder,
         pageIndex:
           typeof p.pageIndex === "number"
             ? Math.max(0, Math.min(body.images.length - 1, p.pageIndex))
             : 0,
       });
     }
+
+    console.log(
+      `[/api/transcribe] model=${modelName} rawPlies=${rawPlies.length} cleanedPlies=${cleanedPlies.length}`
+    );
 
     const result: TranscribedScoresheet = {
       headers: parsed.headers || {},

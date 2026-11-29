@@ -141,4 +141,76 @@ describe("Deterministic Chess Solver (Beam Search)", () => {
     expect(() => verify.loadPgn(pgn)).not.toThrow();
     expect(verify.history().length).toBe(101);
   });
+
+  it("handles interactive HITL random fit-option selection fast on a noisy 50-move game with alternatives", () => {
+    // Tough real-world junior sheet (Aarav vs Maria) with illegal moves, reversed disambiguators, and Gemini-style alternatives
+    const rawToughGame = `
+      1. e4 e9 2. Nf3 Nc6 3. Bc4 d6 4. d3 Nf6 5. Bg5 h6
+      6. Bxf6 Qxf6 7. bNd2 Bg4 8. h3 Bxf3 9. Nxf3 Nd4 10. Nxd4 exd4
+      11. 0-0 c6 12. a3 Rd9 13. Qe2 d5 14. exd5+ Be7 15. dxc6 bxc6
+      16. b4 Kf8 17. c3 dxc3 18. Bd6 Qc2 19. g3 Qe5 20. Qxc3 Qxc3
+      21. Rxc3 c5 22. bxc5 Bxc5 23. a4 h5 24. Kg2 h4 25. Bb3 hxg3
+      26. Rxc5 gxf2 27. Rxf2 Rxd3 28. Rc8+ Ke7 29. Rxh8 Rxb3 30. Rh7 Kf8
+      31. Re2 Kg8 32. Rh4 g5 33. Re8+ Kg7 34. Rg4 Kg6 35. Rg8+ Kh7
+      36. 8Rxg5 Kh6 37. Rg7 f5 38. Rg6+ Kh7 39. 4Rg5 f4 40. Rg7+ Kh6
+      41. Rg6 Kh7 42. Rf6 f3 43. Rxf3 Rxf3 44. Kxf3 Kh6 45. h4 a5
+      46. b5 Kh7 47. b6 Kh6 48. b7 Kh7 49. b8=Q Kh6 50. Qh8#
+    `;
+
+    const sheet = parseRawMovesText(rawToughGame);
+    // Simulate Gemini adding visual alternatives to ~30% of plies
+    sheet.plies.forEach((p, idx) => {
+      if (idx % 3 === 0) {
+        p.alternatives = [p.raw === "e4" ? "c4" : "Nf6"];
+      }
+    });
+
+    const t0 = performance.now();
+    let solved = solveScoresheet(sheet.plies);
+    const initialMs = performance.now() - t0;
+
+    expect(solved.plies.length).toBeGreaterThan(50);
+
+    // Simulate HITL: pick red moves if present, or override mid/late plies (18, 36, 48)
+    // to exercise prefix-resume recalculation speed & PGN validity
+    const locks = new Map<number, string>();
+    const recalcTimes: number[] = [];
+    const probePlies = [34, 70, 94];
+
+    for (let step = 0; step < 3; step++) {
+      const redPly = solved.plies.find((p) => p.status === "ambiguous");
+      const targetPly =
+        redPly ?? solved.plies[Math.min(probePlies[step], solved.plies.length - 1)];
+      const fits = targetPly.candidates.filter((c) => c.survivesToEnd);
+      expect(fits.length).toBeGreaterThan(0);
+
+      // Randomly pick one of the fits options
+      const chosen = fits[Math.floor(Math.random() * fits.length)];
+      locks.set(targetPly.plyIndex, chosen.san);
+
+      const rt0 = performance.now();
+      solved = solveScoresheet(sheet.plies, locks, {
+        previousSolved: solved,
+        changedFromPly: targetPly.plyIndex,
+      });
+      recalcTimes.push(performance.now() - rt0);
+
+      // Verify the locked move took effect and PGN remains 100% legal
+      expect(solved.plies[targetPly.plyIndex].san).toBe(chosen.san);
+      const pgn = exportPgn(mergeHeaders({ white: "Aarav", black: "Maria" }), solved);
+      const check = new Chess();
+      expect(() => check.loadPgn(pgn)).not.toThrow();
+    }
+
+    // Log timings for visibility and verify speed
+    console.log(
+      `[HITL Benchmark] initial=${Math.round(initialMs)}ms recalcs=${recalcTimes
+        .map((t) => Math.round(t) + "ms")
+        .join(", ")}`
+    );
+    expect(initialMs).toBeLessThan(1500);
+    for (const rt of recalcTimes) {
+      expect(rt).toBeLessThan(1500);
+    }
+  });
 });

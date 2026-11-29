@@ -11,10 +11,17 @@ import {
   FlipVertical2,
   Pause,
   Play,
-  Eye,
 } from "lucide-react";
 import type { SolvedPly } from "@/lib/types";
 import type { Arrow, Square } from "react-chessboard/dist/chessboard/types";
+
+export const CANDIDATE_ARROW_COLORS = [
+  { rgba: "rgba(16, 185, 129, 0.90)", dot: "bg-emerald-400", label: "Green" },
+  { rgba: "rgba(245, 158, 11, 0.90)", dot: "bg-amber-400", label: "Amber" },
+  { rgba: "rgba(56, 189, 248, 0.90)", dot: "bg-sky-400", label: "Blue" },
+  { rgba: "rgba(168, 85, 247, 0.85)", dot: "bg-purple-400", label: "Purple" },
+  { rgba: "rgba(244, 63, 94, 0.85)", dot: "bg-rose-400", label: "Pink" },
+];
 
 interface ChessBoardPanelProps {
   plies: SolvedPly[];
@@ -23,6 +30,7 @@ interface ChessBoardPanelProps {
   onManualMoveOverride: (plyIndex: number, san: string) => void;
   inspectCandidatesMode: boolean;
   onToggleInspectMode: (val: boolean) => void;
+  hoveredCandidateSan: string | null;
 }
 
 const INITIAL_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
@@ -34,6 +42,7 @@ export function ChessBoardPanel({
   onManualMoveOverride,
   inspectCandidatesMode,
   onToggleInspectMode,
+  hoveredCandidateSan,
 }: ChessBoardPanelProps) {
   const [orientation, setOrientation] = useState<"white" | "black">("white");
   const [isPlaying, setIsPlaying] = useState(false);
@@ -80,9 +89,6 @@ export function ChessBoardPanel({
     return () => window.removeEventListener("keydown", handleKey);
   }, [selectedPlyIndex, plies.length, onSelectPly]);
 
-  // Determine FEN and arrows:
-  // If inspecting candidates on a selected ply, show fenBefore + colored arrows for candidates
-  // Otherwise show fenAfter + highlight squares of the played move
   const showBeforeForCandidates = Boolean(selectedPly && inspectCandidatesMode);
 
   const positionFen = useMemo(() => {
@@ -93,26 +99,42 @@ export function ChessBoardPanel({
   const customArrows = useMemo<Arrow[]>(() => {
     if (!selectedPly || !showBeforeForCandidates) return [];
     const arrows: Arrow[] = [];
-    const colors = [
-      "rgba(16, 185, 129, 0.85)", // emerald (selected/top)
-      "rgba(245, 158, 11, 0.85)", // amber (2nd candidate)
-      "rgba(56, 189, 248, 0.8)",  // sky (3rd candidate)
-      "rgba(168, 85, 247, 0.75)", // purple (4th candidate)
-    ];
 
-    selectedPly.candidates.slice(0, 4).forEach((cand, idx) => {
-      arrows.push([cand.from as Square, cand.to as Square, colors[idx] || colors[3]]);
+    selectedPly.candidates.slice(0, 5).forEach((cand, idx) => {
+      const palette =
+        CANDIDATE_ARROW_COLORS[idx] ||
+        CANDIDATE_ARROW_COLORS[CANDIDATE_ARROW_COLORS.length - 1];
+      if (hoveredCandidateSan && cand.san !== hoveredCandidateSan) {
+        // Dim non-hovered arrows so the hovered move stands out clearly
+        arrows.push([cand.from as Square, cand.to as Square, "rgba(148, 163, 184, 0.25)"]);
+      } else {
+        arrows.push([cand.from as Square, cand.to as Square, palette.rgba]);
+      }
     });
     return arrows;
-  }, [selectedPly, showBeforeForCandidates]);
+  }, [selectedPly, showBeforeForCandidates, hoveredCandidateSan]);
 
   const customSquareStyles = useMemo(() => {
-    if (!selectedPly || showBeforeForCandidates) return {};
+    if (!selectedPly) return {};
+    if (showBeforeForCandidates) {
+      if (hoveredCandidateSan) {
+        const hovered = selectedPly.candidates.find(
+          (c) => c.san === hoveredCandidateSan
+        );
+        if (hovered) {
+          return {
+            [hovered.from]: { backgroundColor: "rgba(250, 204, 21, 0.35)" },
+            [hovered.to]: { backgroundColor: "rgba(250, 204, 21, 0.50)" },
+          };
+        }
+      }
+      return {};
+    }
     return {
       [selectedPly.from]: { backgroundColor: "rgba(16, 185, 129, 0.30)" },
       [selectedPly.to]: { backgroundColor: "rgba(16, 185, 129, 0.45)" },
     };
-  }, [selectedPly, showBeforeForCandidates]);
+  }, [selectedPly, showBeforeForCandidates, hoveredCandidateSan]);
 
   const handlePieceDrop = (sourceSquare: Square, targetSquare: Square): boolean => {
     if (!selectedPly || !showBeforeForCandidates) return false;
@@ -133,39 +155,58 @@ export function ChessBoardPanel({
 
   return (
     <div className="flex flex-col rounded-xl border border-slate-800 bg-slate-900/80 p-3">
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <div className="text-xs font-medium text-slate-300">
+      {/* Clear Before/After State Header */}
+      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="text-xs">
           {selectedPly ? (
-            <span>
-              Move{" "}
-              <span className="font-semibold text-white">
-                {selectedPly.moveNumber}
-                {selectedPly.side === "w" ? "." : "..."} {selectedPly.san}
-              </span>
-              {showBeforeForCandidates && (
-                <span className="ml-2 rounded bg-amber-500/20 px-1.5 py-0.5 text-[11px] text-amber-300">
-                  Candidate view (drag piece to override)
+            showBeforeForCandidates ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="rounded bg-amber-500/20 border border-amber-500/40 px-2 py-0.5 text-[11px] font-semibold text-amber-200">
+                  BEFORE {selectedPly.moveNumber}
+                  {selectedPly.side === "w" ? ". White" : "... Black"}
                 </span>
-              )}
-            </span>
+                <span className="text-[11px] text-slate-400">
+                  Drag any piece to override
+                </span>
+              </div>
+            ) : (
+              <div className="flex items-center gap-1.5">
+                <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+                  AFTER {selectedPly.moveNumber}
+                  {selectedPly.side === "w" ? "." : "..."} {selectedPly.san}
+                </span>
+              </div>
+            )
           ) : (
-            <span className="text-slate-400">Starting Position</span>
+            <span className="text-slate-400 font-medium">Starting Position</span>
           )}
         </div>
 
         {selectedPly && (
-          <button
-            onClick={() => onToggleInspectMode(!inspectCandidatesMode)}
-            className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition ${
-              inspectCandidatesMode
-                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
-                : "bg-slate-800 text-slate-400 hover:text-slate-200"
-            }`}
-            title="Show board before this move with candidate arrows"
-          >
-            <Eye className="h-3 w-3" />
-            <span>{inspectCandidatesMode ? "Arrows On" : "Arrows"}</span>
-          </button>
+          <div className="flex rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-[11px]">
+            <button
+              onClick={() => onToggleInspectMode(true)}
+              className={`rounded-md px-2 py-0.5 font-medium transition ${
+                inspectCandidatesMode
+                  ? "bg-amber-500/25 text-amber-200"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+              title="View board before this move with candidate arrows"
+            >
+              Pick Move
+            </button>
+            <button
+              onClick={() => onToggleInspectMode(false)}
+              className={`rounded-md px-2 py-0.5 font-medium transition ${
+                !inspectCandidatesMode
+                  ? "bg-emerald-500/25 text-emerald-200"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+              title="View board after this move"
+            >
+              Result
+            </button>
+          </div>
         )}
       </div>
 

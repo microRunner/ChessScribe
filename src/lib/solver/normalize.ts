@@ -12,6 +12,10 @@ const CONFUSION_PAIRS: Array<[string, string, number]> = [
   ["5", "6", 0.45],
   ["6", "8", 0.45],
   ["2", "3", 0.5],
+  ["9", "5", 0.3],
+  ["9", "8", 0.3],
+  ["9", "6", 0.35],
+  ["9", "4", 0.4],
   // Files often confused in handwriting
   ["c", "e", 0.35],
   ["a", "d", 0.4],
@@ -71,6 +75,10 @@ export function normalizeRawSan(raw: string): string {
 
   // Normalize capture symbol × or X (between valid move chars)
   s = s.replace(/[×X]/g, "x");
+
+  // Fix reversed disambiguators common in handwritten sheets:
+  // e.g. "bNd2" -> "Nbd2", "8Rxg5" -> "R8xg5", "4Rg5" -> "R4g5"
+  s = s.replace(/^([a-h1-8])([NBRQ])(x?[a-h][1-8][+#]?)$/, "$2$1$3");
 
   // Fix common handwriting OCR artifacts for piece letters:
   // Lowercase piece letters that cannot be pawn files: n, r, q, k at start
@@ -159,13 +167,14 @@ export function handwritingEditDistance(a: string, b: string): number {
 }
 
 /**
- * Checks whether a raw string looks like end-of-game text rather than a chess move.
+ * Checks whether a raw string looks like explicit end-of-game text rather than a chess move.
+ * Note: does NOT match standalone "*" since models/users sometimes write "*" for an illegible move.
  */
 export function isGameResultText(raw: string): boolean {
   const s = raw.trim().toLowerCase();
   if (!s) return false;
   return (
-    /^(1-0|0-1|1\/2-1\/2|½-½|\*)$/.test(s) ||
-    /(resign|draw|agreed|checkmate|timeout|flag|win|won)/.test(s)
+    /^(1-0|0-1|1\/2-1\/2|½-½)$/.test(s) ||
+    /(resign|draw|agreed|checkmate|timeout|flag|white wins|black wins)/.test(s)
   );
 }
