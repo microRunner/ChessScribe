@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { RotateCcw, History, Crown, Loader2, CheckCircle2, Image as ImageIcon, X } from "lucide-react";
+import { RotateCcw, History, Crown, Loader2, CheckCircle2, Image as ImageIcon, FilePlus2, X } from "lucide-react";
 import type { PgnHeaders, SolvedGame, TranscribedScoresheet } from "@/lib/types";
 import type { PreparedPageImage } from "@/lib/vision/imageUtils";
 import { solveScoresheet } from "@/lib/solver/beamSearch";
@@ -292,7 +292,19 @@ export default function HomePage() {
     }
   };
 
+  const handleEditPages = () => {
+    setScoresheet(null);
+    setSolved(null);
+    setCurrentHistoryId(null);
+    setShowMobilePhotoDrawer(false);
+    setLockedMoves(new Map());
+    setSelectedPlyIndex(-1);
+    setRecalcToast(null);
+    setError(null);
+  };
+
   const handleReset = () => {
+    setPages([]);
     setScoresheet(null);
     setSolved(null);
     setCurrentHistoryId(null);
@@ -354,6 +366,17 @@ export default function HomePage() {
                 </div>
               )}
             </div>
+          )}
+
+          {scoresheet && pages.length > 0 && (
+            <button
+              onClick={handleEditPages}
+              className="flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20"
+              title="Go back to add Page 2 or reorder/rotate pages"
+            >
+              <FilePlus2 className="h-3.5 w-3.5" />
+              <span>Add / Edit Pages</span>
+            </button>
           )}
 
           {scoresheet && (
@@ -418,7 +441,11 @@ export default function HomePage() {
                 className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-slate-800"
               >
                 <ImageIcon className="h-3.5 w-3.5" />
-                <span>View Scoresheet Photo</span>
+                <span>
+                  {pages.length > 1
+                    ? `View Scoresheet (Page ${activePageIndex + 1}/${pages.length})`
+                    : "View Scoresheet Photo"}
+                </span>
               </button>
             </div>
           )}

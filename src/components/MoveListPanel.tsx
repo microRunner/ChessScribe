@@ -78,17 +78,39 @@ export function MoveListPanel({
     }
   }, [selectedPly]);
 
+  const hasMultiplePages = useMemo(
+    () => solved.plies.some((p) => p.pageIndex > 0),
+    [solved.plies]
+  );
+
   // Group plies into full-move rows
-  const rows: Array<{ moveNumber: number; white?: SolvedPly; black?: SolvedPly }> = [];
+  const rows: Array<{
+    moveNumber: number;
+    white?: SolvedPly;
+    black?: SolvedPly;
+    startsPage?: number;
+  }> = [];
+  let lastSeenPage = 0;
   for (const ply of solved.plies) {
     if (ply.side === "w") {
-      rows.push({ moveNumber: ply.moveNumber, white: ply });
+      const startsPage =
+        hasMultiplePages && ply.pageIndex > lastSeenPage
+          ? ply.pageIndex
+          : undefined;
+      if (ply.pageIndex > lastSeenPage) lastSeenPage = ply.pageIndex;
+      rows.push({ moveNumber: ply.moveNumber, white: ply, startsPage });
     } else {
       const last = rows[rows.length - 1];
       if (last && last.moveNumber === ply.moveNumber && !last.black) {
         last.black = ply;
+        if (ply.pageIndex > lastSeenPage) lastSeenPage = ply.pageIndex;
       } else {
-        rows.push({ moveNumber: ply.moveNumber, black: ply });
+        const startsPage =
+          hasMultiplePages && ply.pageIndex > lastSeenPage
+            ? ply.pageIndex
+            : undefined;
+        if (ply.pageIndex > lastSeenPage) lastSeenPage = ply.pageIndex;
+        rows.push({ moveNumber: ply.moveNumber, black: ply, startsPage });
       }
     }
   }
@@ -202,6 +224,11 @@ export function MoveListPanel({
                   Move {selectedPly.moveNumber}
                   {selectedPly.side === "w" ? " (White)" : " (Black)"}
                 </span>
+                {hasMultiplePages && (
+                  <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 border border-emerald-500/30">
+                    Page {selectedPly.pageIndex + 1}
+                  </span>
+                )}
                 <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] text-slate-300">
                   Sheet: &ldquo;{selectedPly.raw || "blank"}&rdquo;
                 </span>
@@ -313,76 +340,95 @@ export function MoveListPanel({
         <table className="w-full border-collapse text-sm">
           <tbody>
             {rows.map((row) => (
-              <tr
-                key={row.moveNumber}
-                className="border-b border-slate-800/50 last:border-b-0"
-              >
-                <td className="w-10 py-1 pr-2 text-right font-mono text-xs text-slate-500 select-none">
-                  {row.moveNumber}.
-                </td>
-                <td className="w-[45%] py-0.5 pr-1">
-                  {row.white && (
-                    <button
-                      ref={(el) => {
-                        if (el) plyButtonRefs.current.set(row.white!.plyIndex, el);
-                        else plyButtonRefs.current.delete(row.white!.plyIndex);
-                      }}
-                      onClick={() =>
-                        onSelectPly(
-                          row.white!.plyIndex,
-                          row.white!.status === "ambiguous"
-                        )
-                      }
-                      className={`flex w-full items-center justify-between rounded px-2 py-1 text-left font-mono text-xs transition ${badgeClass(
-                        row.white,
-                        selectedPlyIndex === row.white.plyIndex
-                      )}`}
-                    >
-                      <span>{row.white.san}</span>
-                      {row.white.status === "locked" && (
-                        <Lock className="h-3 w-3 opacity-70" />
-                      )}
-                      {row.white.status === "ambiguous" && (
-                        <span className="h-2 w-2 rounded-full bg-rose-400" />
-                      )}
-                      {row.white.status === "auto_fixed" && (
-                        <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-                      )}
-                    </button>
-                  )}
-                </td>
-                <td className="w-[45%] py-0.5 pl-1">
-                  {row.black && (
-                    <button
-                      ref={(el) => {
-                        if (el) plyButtonRefs.current.set(row.black!.plyIndex, el);
-                        else plyButtonRefs.current.delete(row.black!.plyIndex);
-                      }}
-                      onClick={() =>
-                        onSelectPly(
-                          row.black!.plyIndex,
-                          row.black!.status === "ambiguous"
-                        )
-                      }
-                      className={`flex w-full items-center justify-between rounded px-2 py-1 text-left font-mono text-xs transition ${badgeClass(
-                        row.black,
-                        selectedPlyIndex === row.black.plyIndex
-                      )}`}
-                    >
-                      <span>{row.black.san}</span>
-                      {row.black.status === "locked" && (
-                        <Lock className="h-3 w-3 opacity-70" />
-                      )}
-                      {row.black.status === "ambiguous" && (
-                        <span className="h-2 w-2 rounded-full bg-rose-400" />
-                      )}
-                      {row.black.status === "auto_fixed" && (
-                        <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-                      )}
-                    </button>
-                  )}
-                </td>
-              </tr>
+              <React.Fragment key={row.moveNumber}>
+                {typeof row.startsPage === "number" && (
+                  <tr>
+                    <td colSpan={3} className="py-1.5">
+                      <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-wider text-emerald-400">
+                        <div className="h-px flex-1 bg-emerald-500/30" />
+                        <span>Page {row.startsPage + 1}</span>
+                        <div className="h-px flex-1 bg-emerald-500/30" />
+                      </div>
+                    </td>
+                  </tr>
+                )}
+                <tr className="border-b border-slate-800/50 last:border-b-0">
+                  <td className="w-10 py-1 pr-2 text-right font-mono text-xs text-slate-500 select-none">
+                    {row.moveNumber}.
+                  </td>
+                  <td className="w-[45%] py-0.5 pr-1">
+                    {row.white && (
+                      <button
+                        ref={(el) => {
+                          if (el) plyButtonRefs.current.set(row.white!.plyIndex, el);
+                          else plyButtonRefs.current.delete(row.white!.plyIndex);
+                        }}
+                        onClick={() =>
+                          onSelectPly(
+                            row.white!.plyIndex,
+                            row.white!.status === "ambiguous"
+                          )
+                        }
+                        className={`flex w-full items-center justify-between rounded px-2 py-1 text-left font-mono text-xs transition ${badgeClass(
+                          row.white,
+                          selectedPlyIndex === row.white.plyIndex
+                        )}`}
+                      >
+                        <span>{row.white.san}</span>
+                        {row.white.status === "locked" && (
+                          <Lock className="h-3 w-3 opacity-70" />
+                        )}
+                        {row.white.status === "ambiguous" && (
+                          <span className="h-2 w-2 rounded-full bg-rose-400" />
+                        )}
+                        {row.white.status === "auto_fixed" && (
+                          <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                        )}
+                      </button>
+                    )}
+                  </td>
+                  <td className="w-[45%] py-0.5 pl-1">
+                    {row.black && (
+                      <button
+                        ref={(el) => {
+                          if (el) plyButtonRefs.current.set(row.black!.plyIndex, el);
+                          else plyButtonRefs.current.delete(row.black!.plyIndex);
+                        }}
+                        onClick={() =>
+                          onSelectPly(
+                            row.black!.plyIndex,
+                            row.black!.status === "ambiguous"
+                          )
+                        }
+                        className={`flex w-full items-center justify-between rounded px-2 py-1 text-left font-mono text-xs transition ${badgeClass(
+                          row.black,
+                          selectedPlyIndex === row.black.plyIndex
+                        )}`}
+                      >
+                        <span className="flex items-center gap-1">
+                          <span>{row.black.san}</span>
+                          {hasMultiplePages &&
+                            row.white &&
+                            row.black.pageIndex > row.white.pageIndex && (
+                              <span className="rounded bg-emerald-500/20 px-1 text-[9px] font-semibold text-emerald-300">
+                                P{row.black.pageIndex + 1}
+                              </span>
+                            )}
+                        </span>
+                        {row.black.status === "locked" && (
+                          <Lock className="h-3 w-3 opacity-70" />
+                        )}
+                        {row.black.status === "ambiguous" && (
+                          <span className="h-2 w-2 rounded-full bg-rose-400" />
+                        )}
+                        {row.black.status === "auto_fixed" && (
+                          <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                        )}
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              </React.Fragment>
             ))}
           </tbody>
         </table>

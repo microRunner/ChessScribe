@@ -213,4 +213,49 @@ describe("Deterministic Chess Solver (Beam Search)", () => {
       expect(rt).toBeLessThan(1500);
     }
   });
+
+  it("preserves pageIndex across a long 2-page game and exports valid PGN", () => {
+    // Construct a 65-move (130-ply) game spanning Page 1 (moves 1-40) and Page 2 (moves 41-65)
+    const chess = new Chess();
+    const opening = [
+      "e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "Ba4", "Nf6", "O-O", "Be7",
+      "Re1", "b5", "Bb3", "d6", "c3", "O-O", "h3", "Nb8", "d4", "Nbd7",
+    ];
+    for (const m of opening) chess.move(m);
+    // Extend deterministically to 130 plies (65 full moves)
+    while (chess.history().length < 130 && !chess.isGameOver()) {
+      const legal = chess.moves();
+      // Prefer quiet king/pawn/piece moves that avoid immediate threefold repetition
+      const chosen = legal[chess.history().length % legal.length];
+      chess.move(chosen);
+    }
+
+    const history = chess.history();
+    expect(history.length).toBeGreaterThanOrEqual(120);
+
+    const pageBreakPly = 80; // Move 41 starts on Page 2 (pageIndex = 1)
+    const plies = history.map((san, idx) => ({
+      plyIndex: idx,
+      moveNumber: Math.floor(idx / 2) + 1,
+      side: (idx % 2 === 0 ? "w" : "b") as "w" | "b",
+      raw: san,
+      alternatives: [],
+      confidence: 0.95,
+      illegible: false,
+      pageIndex: idx < pageBreakPly ? 0 : 1,
+    }));
+
+    const solved = solveScoresheet(plies);
+    expect(solved.stoppedEarlyAtPly).toBeUndefined();
+    expect(solved.plies.length).toBe(history.length);
+    expect(solved.plies[0].pageIndex).toBe(0);
+    expect(solved.plies[pageBreakPly - 1].pageIndex).toBe(0);
+    expect(solved.plies[pageBreakPly].pageIndex).toBe(1);
+    expect(solved.plies[solved.plies.length - 1].pageIndex).toBe(1);
+
+    const pgn = exportPgn(mergeHeaders({ event: "Long Game", result: "*" }), solved);
+    const verify = new Chess();
+    expect(() => verify.loadPgn(pgn)).not.toThrow();
+    expect(verify.history().length).toBe(history.length);
+  });
 });

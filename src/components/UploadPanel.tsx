@@ -12,6 +12,7 @@ import {
   FileCode2,
   Loader2,
   KeyRound,
+  Plus,
   X,
 } from "lucide-react";
 import {
@@ -72,6 +73,7 @@ export function UploadPanel({
   const [rawText, setRawText] = useState("");
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameraFlashNotice, setCameraFlashNotice] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -83,6 +85,7 @@ export function UploadPanel({
       streamRef.current = null;
     }
     setCameraOpen(false);
+    setCameraFlashNotice(null);
   };
 
   useEffect(() => {
@@ -130,7 +133,7 @@ export function UploadPanel({
     cameraInputRef.current?.click();
   };
 
-  const snapPhotoFromCamera = async () => {
+  const snapPhotoFromCamera = async (keepOpen = false) => {
     const video = videoRef.current;
     if (!video || video.videoWidth === 0) return;
     const canvas = document.createElement("canvas");
@@ -140,20 +143,29 @@ export function UploadPanel({
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     const rawUrl = canvas.toDataURL("image/jpeg", 0.92);
-    stopCamera();
+    if (!keepOpen) {
+      stopCamera();
+    }
 
+    const capturedPageNum = pages.length + 1;
     const processed = await processImageDataUrl(rawUrl, 0);
     onChangePages([
       ...pages,
       {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        name: `scoresheet-${pages.length + 1}.jpg`,
+        name: `scoresheet-page-${capturedPageNum}.jpg`,
         dataUrl: processed.dataUrl,
         base64: processed.base64,
         mimeType: processed.mimeType,
         rotation: 0,
       },
     ]);
+
+    if (keepOpen) {
+      setCameraFlashNotice(
+        `Page ${capturedPageNum} captured! Frame Page ${capturedPageNum + 1} and tap Capture.`
+      );
+    }
   };
 
   const handleFiles = async (fileList: FileList | null) => {
@@ -357,6 +369,37 @@ export function UploadPanel({
                     </div>
                   </div>
                 ))}
+
+                {/* Dedicated "+ Add Page N" tile for long multi-page games */}
+                <div className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-700/80 bg-slate-950/40 p-3 text-center">
+                  <div className="mb-1.5 flex h-8 w-8 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-400">
+                    <Plus className="h-4 w-4" />
+                  </div>
+                  <span className="text-xs font-semibold text-slate-200">
+                    Add Page {pages.length + 1}
+                  </span>
+                  <span className="mt-0.5 text-[11px] text-slate-500">
+                    Long game? Add continuation sheet
+                  </span>
+                  <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700 transition"
+                    >
+                      <Upload className="h-3 w-3 text-emerald-400" />
+                      <span>Upload</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void openRearCamera()}
+                      className="flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-600/20 px-2.5 py-1 text-[11px] font-medium text-emerald-200 hover:bg-emerald-600/30 transition"
+                    >
+                      <Camera className="h-3 w-3 text-emerald-400" />
+                      <span>Camera</span>
+                    </button>
+                  </div>
+                </div>
               </div>
 
               <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
@@ -400,12 +443,20 @@ export function UploadPanel({
                 {isTranscribing ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Reading handwriting with Gemini Vision &amp; solving...</span>
+                    <span>
+                      {pages.length > 1
+                        ? `Reading ${pages.length} pages with Gemini Vision & solving...`
+                        : "Reading handwriting with Gemini Vision & solving..."}
+                    </span>
                   </>
                 ) : (
                   <>
                     <Sparkles className="h-4 w-4" />
-                    <span>Analyze Scoresheet</span>
+                    <span>
+                      {pages.length > 1
+                        ? `Analyze Scoresheet (${pages.length} Pages)`
+                        : "Analyze Scoresheet"}
+                    </span>
                   </>
                 )}
               </button>
@@ -459,9 +510,16 @@ export function UploadPanel({
       {cameraOpen && (
         <div className="fixed inset-0 z-50 flex flex-col bg-black/95">
           <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
-            <span className="text-sm font-semibold text-white">
-              Take Scoresheet Photo
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-semibold text-white">
+                Capture Page {pages.length + 1}
+              </span>
+              {pages.length > 0 && (
+                <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[11px] font-medium text-emerald-300 border border-emerald-500/40">
+                  {pages.length} captured
+                </span>
+              )}
+            </div>
             <button
               type="button"
               onClick={stopCamera}
@@ -471,6 +529,11 @@ export function UploadPanel({
               <X className="h-4 w-4" />
             </button>
           </div>
+          {cameraFlashNotice && (
+            <div className="border-b border-emerald-500/30 bg-emerald-950/60 px-4 py-2 text-center text-xs font-medium text-emerald-200">
+              {cameraFlashNotice}
+            </div>
+          )}
           <div className="relative flex flex-1 items-center justify-center overflow-hidden p-2">
             <video
               ref={videoRef}
@@ -480,21 +543,29 @@ export function UploadPanel({
               className="max-h-full max-w-full rounded-lg object-contain"
             />
           </div>
-          <div className="flex items-center justify-center gap-3 border-t border-slate-800 bg-slate-950 p-4">
+          <div className="flex flex-wrap items-center justify-center gap-2.5 border-t border-slate-800 bg-slate-950 p-4">
             <button
               type="button"
               onClick={stopCamera}
               className="rounded-xl border border-slate-700 bg-slate-800 px-4 py-2.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
             >
-              Cancel
+              {pages.length > 0 ? "Done" : "Cancel"}
             </button>
             <button
               type="button"
-              onClick={() => void snapPhotoFromCamera()}
-              className="flex items-center gap-2 rounded-xl bg-emerald-600 px-6 py-2.5 text-sm font-semibold text-white shadow-lg hover:bg-emerald-500"
+              onClick={() => void snapPhotoFromCamera(true)}
+              className="flex items-center gap-1.5 rounded-xl border border-emerald-500/50 bg-emerald-600/20 px-4 py-2.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-600/30"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Capture &amp; Add Page {pages.length + 2}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void snapPhotoFromCamera(false)}
+              className="flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg hover:bg-emerald-500"
             >
               <Camera className="h-4 w-4" />
-              <span>Capture Photo</span>
+              <span>Capture &amp; Finish</span>
             </button>
           </div>
         </div>

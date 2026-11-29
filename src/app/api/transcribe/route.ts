@@ -103,16 +103,23 @@ export async function POST(req: NextRequest) {
     const ai = new GoogleGenAI({ apiKey });
     const modelName = body.model || process.env.GEMINI_MODEL || "gemini-3.8-flash";
 
+    const isMultiPage = body.images.length > 1;
     const parts: Array<
       { text: string } | { inlineData: { data: string; mimeType: string } }
     > = [
       {
-        text: `Transcribe this ${body.images.length}-page handwritten chess scoresheet in sequential move order. Page indices are 0 through ${body.images.length - 1}.`,
+        text: isMultiPage
+          ? `Transcribe this ${body.images.length}-page handwritten chess scoresheet as ONE continuous game in sequential move order. Page indices are 0 through ${body.images.length - 1}. Continue move numbers seamlessly from Page 0 into Page 1+ (even if printed row numbers on Page 1+ restart at 1), tag each ply with its accurate pageIndex, and check the final page for the game result.`
+          : `Transcribe this 1-page handwritten chess scoresheet in sequential move order. Use pageIndex 0 for all plies.`,
       },
     ];
 
     for (let i = 0; i < body.images.length; i++) {
-      parts.push({ text: `--- Page ${i} ---` });
+      parts.push({
+        text: isMultiPage
+          ? `--- Page ${i} (pageIndex=${i}, ${i === 0 ? "start of game" : "continuation"}) ---`
+          : `--- Page ${i} ---`,
+      });
       parts.push({
         inlineData: {
           data: body.images[i].base64,
@@ -123,7 +130,7 @@ export async function POST(req: NextRequest) {
 
     // Cloud Run kills requests at 300s and returns a plain-text 504. Keep each Gemini
     // attempt well under that so primary + one fallback still fit, and we always reply with JSON.
-    const ATTEMPT_TIMEOUT_MS = 100_000;
+    const ATTEMPT_TIMEOUT_MS = isMultiPage ? 120_000 : 100_000;
 
     const runTranscription = async (targetModel: string) => {
       const t0 = Date.now();
@@ -146,6 +153,8 @@ export async function POST(req: NextRequest) {
               responseMimeType: "application/json",
               responseSchema: SCORESHEET_RESPONSE_SCHEMA,
               temperature: 0.1,
+              // Long 2-page games (100+ moves / 200+ plies) need generous output headroom so JSON never truncates.
+              maxOutputTokens: 32768,
               // Disable hidden thinking tokens: Gemini does pure visual transcription
               // while our deterministic chess.js solver handles all chess logic.
               // This cuts latency from 75-300s down to ~25-40s and lowers API cost.

@@ -1,7 +1,14 @@
 "use client";
 
 import React, { useState } from "react";
-import { ZoomIn, ZoomOut, RotateCcw, Image as ImageIcon } from "lucide-react";
+import {
+  ZoomIn,
+  ZoomOut,
+  RotateCcw,
+  Image as ImageIcon,
+  ChevronLeft,
+  ChevronRight,
+} from "lucide-react";
 import type { PreparedPageImage } from "@/lib/vision/imageUtils";
 
 interface ScoresheetViewerProps {
@@ -40,7 +47,15 @@ export function ScoresheetViewer({
             Scoresheet
           </span>
           {pages.length > 1 && (
-            <div className="ml-2 flex items-center gap-1">
+            <div className="ml-1.5 flex items-center gap-1">
+              <button
+                onClick={() => onSelectPage(Math.max(0, safeIndex - 1))}
+                disabled={safeIndex === 0}
+                className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200 disabled:opacity-30"
+                title="Previous page"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
               {pages.map((p, idx) => (
                 <button
                   key={p.id}
@@ -51,9 +66,19 @@ export function ScoresheetViewer({
                       : "bg-slate-800 text-slate-400 hover:text-slate-200"
                   }`}
                 >
-                  P{idx + 1}
+                  Page {idx + 1}
                 </button>
               ))}
+              <button
+                onClick={() =>
+                  onSelectPage(Math.min(pages.length - 1, safeIndex + 1))
+                }
+                disabled={safeIndex === pages.length - 1}
+                className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200 disabled:opacity-30"
+                title="Next page"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
             </div>
           )}
         </div>
