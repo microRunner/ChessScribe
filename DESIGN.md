@@ -59,7 +59,7 @@ flowchart LR
 ## 4. Stage 1: Multi-Page Ingestion & Gemini Vision Transcription
 
 ### 4.1 Upload & Preprocessing (Client-Side)
-- Accept 1 or more images (`image/*`) via drag-and-drop or the file picker (on phones the picker also offers the camera).
+- Accept 1 or more images (`image/*`) via drag-and-drop, file picker (**Choose File(s)**), or direct mobile camera (**Take Photo**, `capture="environment"`).
 - Allow users to **reorder pages** (e.g., Page 1: moves 1–40, Page 2: moves 41–75) and **rotate** sideways photos before submitting.
 - Resize/compress large phone photos client-side (e.g., max 2048px on the longest edge, JPEG quality ~0.85) to keep upload fast and API latency low without losing handwriting legibility.
 - Also provide a **"Paste Raw Moves"** tab so users (and developers during testing) can bypass OCR and feed raw/noisy move text directly into the solver.
@@ -171,7 +171,7 @@ When the user clicks a candidate option, picks any other legal move from the dro
 
 ### 6.1 Responsive Layout
 - **Desktop:** 3-column workspace — `[Interactive Chessboard]` | `[Color-Coded Move List & Candidate Picker]` | `[Zoomable Scoresheet Viewer]`
-- **Mobile:** Stacked layout — Board, then Move List / Review card, then Scoresheet photo. *(A pinned board and a toggle drawer for the photo are not built yet.)*
+- **Mobile:** Stacked layout with the chessboard pinned (`sticky`) at top, Move List / Review card below, and a **View Scoresheet Photo** button that opens a full-screen slide-over photo viewer drawer.
 
 ### 6.2 Key Visual Features
 1. **Board Candidate Arrows (Synced with Chips):** When reviewing a ply in **Pick Move (`BEFORE`)** mode, the board shows the position *before* that move with color-coded arrows matching **only the `fits` (surviving) candidate buttons**. Hovering a candidate button dims other arrows and highlights that move's squares. A **Pick Move / Result** toggle switches clearly between `BEFORE` and `AFTER` states.
@@ -190,7 +190,7 @@ When the user clicks a candidate option, picks any other legal move from the dro
 
 - **Copy PGN:** One-click copy of the clean, standard PGN string (headers + numbered SAN moves + result) ready to paste into `lichess.org/paste` or any chess tool.
 - **Download `.pgn`:** Downloads `<White>_vs_<Black>_<Date>.pgn` (or `game.pgn`).
-- **Local History (`localStorage`):** Saves the last 10 solved PGNs (label + PGN text, not images) under a **Recent** menu. *(Saved when a sheet is first solved; later HITL edits aren't saved back yet.)*
+- **Local History (`localStorage`):** Saves the last 10 solved PGNs (label + PGN text, not images) under a **Recent** menu, and automatically updates the current entry whenever you make HITL edits or change PGN headers.
 
 ---
 
@@ -269,5 +269,3 @@ chess_annotations/
 - **Scoresheet row bounding boxes:** Auto-highlight and crop the exact handwritten line for the currently selected move.
 - **Lichess Study OAuth:** Push games directly into a Lichess Study.
 - **Access control for the public URL:** Access PIN (`APP_ACCESS_CODE`) and per-IP rate limiting on `/api/transcribe`.
-- **Mobile polish:** Pinned board and a toggle drawer for the scoresheet photo; direct camera capture.
-- **History updates:** Save HITL edits back to the Recent list.

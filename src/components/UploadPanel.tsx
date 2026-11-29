@@ -3,6 +3,7 @@
 import React, { useRef, useState } from "react";
 import {
   Upload,
+  Camera,
   RotateCw,
   Trash2,
   ArrowLeft,
@@ -62,6 +63,7 @@ export function UploadPanel({
   const [tab, setTab] = useState<"photo" | "text">("photo");
   const [rawText, setRawText] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
 
   const handleFiles = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
@@ -153,11 +155,46 @@ export function UploadPanel({
             <p className="mt-1 text-xs text-slate-400">
               Supports 1 or multiple pages (1, 2, or 3-column tournament sheets). Photos are auto-resized before upload.
             </p>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  fileInputRef.current?.click();
+                }}
+                className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 transition"
+              >
+                <Upload className="h-3.5 w-3.5 text-emerald-400" />
+                <span>Choose File(s)</span>
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  cameraInputRef.current?.click();
+                }}
+                className="flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-600/20 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-600/30 transition"
+              >
+                <Camera className="h-3.5 w-3.5 text-emerald-400" />
+                <span>Take Photo</span>
+              </button>
+            </div>
             <input
               ref={fileInputRef}
               type="file"
               accept="image/*"
               multiple
+              className="hidden"
+              onChange={(e) => {
+                void handleFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            <input
+              ref={cameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
               className="hidden"
               onChange={(e) => {
                 void handleFiles(e.target.files);

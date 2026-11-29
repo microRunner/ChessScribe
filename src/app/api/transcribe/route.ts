@@ -82,6 +82,10 @@ export async function POST(req: NextRequest) {
               responseMimeType: "application/json",
               responseSchema: SCORESHEET_RESPONSE_SCHEMA,
               temperature: 0.1,
+              // Disable hidden thinking tokens: Gemini does pure visual transcription
+              // while our deterministic chess.js solver handles all chess logic.
+              // This cuts latency from 75-300s down to ~25-40s and lowers API cost.
+              thinkingConfig: { thinkingBudget: 0 },
             },
           }),
           timeout,

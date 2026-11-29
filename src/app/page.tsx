@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { RotateCcw, History, Crown, Loader2, CheckCircle2 } from "lucide-react";
+import { RotateCcw, History, Crown, Loader2, CheckCircle2, Image as ImageIcon, X } from "lucide-react";
 import type { PgnHeaders, SolvedGame, TranscribedScoresheet } from "@/lib/types";
 import type { PreparedPageImage } from "@/lib/vision/imageUtils";
 import { solveScoresheet } from "@/lib/solver/beamSearch";
@@ -42,7 +42,9 @@ export default function HomePage() {
   const [recalcToast, setRecalcToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [history, setHistory] = useState<SavedGameEntry[]>([]);
+  const [currentHistoryId, setCurrentHistoryId] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState<boolean>(false);
+  const [showMobilePhotoDrawer, setShowMobilePhotoDrawer] = useState<boolean>(false);
 
   // Load recent games from localStorage
   useEffect(() => {
@@ -61,24 +63,34 @@ export default function HomePage() {
     return () => clearTimeout(t);
   }, [recalcToast]);
 
-  // Save solved PGN to localStorage history when a new sheet is solved
-  const saveToHistory = (h: PgnHeaders, pgnText: string) => {
+  // Save or update solved PGN in localStorage history
+  const saveToHistory = (h: PgnHeaders, pgnText: string, existingId?: string | null) => {
     try {
+      const id = existingId || `${Date.now()}`;
       const entry: SavedGameEntry = {
-        id: `${Date.now()}`,
+        id,
         savedAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
         label: `${h.white} vs ${h.black} (${h.result})`,
         pgn: pgnText,
       };
       setHistory((prev) => {
-        const next = [entry, ...prev.filter((e) => e.pgn !== pgnText)].slice(0, 10);
+        const filtered = prev.filter((e) => e.id !== id && e.pgn !== pgnText);
+        const next = [entry, ...filtered].slice(0, 10);
         localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
         return next;
       });
+      setCurrentHistoryId(id);
     } catch {
       // ignore storage quota errors
     }
   };
+
+  // Keep Recent history in sync whenever HITL edits or PGN headers change
+  useEffect(() => {
+    if (!solved || solved.plies.length === 0 || !currentHistoryId) return;
+    saveToHistory(headers, exportPgn(headers, solved), currentHistoryId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [solved, headers]);
 
   const applyScoresheet = (sheet: TranscribedScoresheet) => {
     const merged = mergeHeaders(sheet.headers);
@@ -101,7 +113,7 @@ export default function HomePage() {
     }
 
     if (initialSolved.plies.length > 0) {
-      saveToHistory(merged, exportPgn(merged, initialSolved));
+      saveToHistory(merged, exportPgn(merged, initialSolved), null);
     }
   };
 
@@ -250,6 +262,8 @@ export default function HomePage() {
   const handleReset = () => {
     setScoresheet(null);
     setSolved(null);
+    setCurrentHistoryId(null);
+    setShowMobilePhotoDrawer(false);
     setLockedMoves(new Map());
     setSelectedPlyIndex(-1);
     setRecalcToast(null);
@@ -360,9 +374,22 @@ export default function HomePage() {
             </div>
           )}
 
+          {/* Mobile quick toggle button for original scoresheet photo */}
+          {pages.length > 0 && (
+            <div className="flex justify-end lg:hidden">
+              <button
+                onClick={() => setShowMobilePhotoDrawer(true)}
+                className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-slate-800"
+              >
+                <ImageIcon className="h-3.5 w-3.5" />
+                <span>View Scoresheet Photo</span>
+              </button>
+            </div>
+          )}
+
           {/* Responsive 3-Pane Workspace */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-            <div className="lg:col-span-5">
+            <div className="sticky top-2 z-10 lg:static lg:col-span-5">
               <ChessBoardPanel
                 plies={solved.plies}
                 selectedPlyIndex={selectedPlyIndex}
@@ -387,7 +414,7 @@ export default function HomePage() {
               />
             </div>
 
-            <div className="lg:col-span-3">
+            <div className="hidden lg:block lg:col-span-3">
               <ScoresheetViewer
                 pages={pages}
                 activePageIndex={activePageIndex}
@@ -395,6 +422,30 @@ export default function HomePage() {
               />
             </div>
           </div>
+
+          {/* Mobile Slide-Over Drawer for Scoresheet Photo */}
+          {showMobilePhotoDrawer && (
+            <div className="fixed inset-0 z-50 flex flex-col bg-slate-950/90 backdrop-blur-sm lg:hidden">
+              <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+                <span className="text-sm font-semibold text-white">
+                  Original Scoresheet
+                </span>
+                <button
+                  onClick={() => setShowMobilePhotoDrawer(false)}
+                  className="rounded-lg bg-slate-800 p-1.5 text-slate-300 hover:bg-slate-700"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-auto p-3">
+                <ScoresheetViewer
+                  pages={pages}
+                  activePageIndex={activePageIndex}
+                  onSelectPage={setActivePageIndex}
+                />
+              </div>
+            </div>
+          )}
         </div>
       )}
     </main>
