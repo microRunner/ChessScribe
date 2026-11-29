@@ -27,3 +27,24 @@ See [DESIGN.md](./DESIGN.md) for the full architecture.
 ```bash
 npm test
 ```
+
+## Deploy to Google Cloud Run
+
+ChessScribe includes a standalone Next.js production [Dockerfile](./Dockerfile) configured for Cloud Run (port `8080`).
+
+### Option A: Continuous Deploy from GitHub (Cloud Run Console)
+1. Open **Cloud Run → Create Service** in your GCP project.
+2. Select **Continuously deploy from a repository** and connect `microRunner/ChessScribe` (`main` branch, **Dockerfile**).
+3. Under **Variables & Secrets**, add `GEMINI_API_KEY`.
+4. Choose **Allow unauthenticated invocations** for a public URL (or require authentication for private use) and click **Create**.
+
+### Option B: CLI Deploy (`gcloud`)
+```bash
+gcloud auth login
+gcloud config set project chess-analyzer-497918
+gcloud run deploy chessscribe \
+  --source . \
+  --region us-central1 \
+  --allow-unauthenticated \
+  --set-env-vars GEMINI_API_KEY=YOUR_KEY
+```
