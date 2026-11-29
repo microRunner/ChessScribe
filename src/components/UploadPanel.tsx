@@ -29,8 +29,8 @@ interface UploadPanelProps {
 }
 
 const VISION_MODELS = [
-  { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen (Recommended — Fast & Cheap)" },
-  { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (Fast & Cheap)" },
+  { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (Recommended — Fast & Reliable)" },
+  { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen" },
   { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash (Budget)" },
 ];
 

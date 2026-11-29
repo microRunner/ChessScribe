@@ -37,7 +37,7 @@ export async function POST(req: NextRequest) {
     }
 
     const ai = new GoogleGenAI({ apiKey });
-    const modelName = body.model || process.env.GEMINI_MODEL || "gemini-4-hydrogen";
+    const modelName = body.model || process.env.GEMINI_MODEL || "gemini-3.8-flash";
 
     const parts: Array<
       { text: string } | { inlineData: { data: string; mimeType: string } }
