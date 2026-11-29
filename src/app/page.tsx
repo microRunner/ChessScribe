@@ -25,6 +25,7 @@ interface SavedGameEntry {
 }
 
 const HISTORY_KEY = "chess_notation_analyzer_history_v1";
+const ACCESS_PIN_KEY = "chessscribe_access_pin_v1";
 
 export default function HomePage() {
   const [pages, setPages] = useState<PreparedPageImage[]>([]);
@@ -38,6 +39,8 @@ export default function HomePage() {
   const [hoveredCandidateSan, setHoveredCandidateSan] = useState<string | null>(null);
   const [activePageIndex, setActivePageIndex] = useState<number>(0);
   const [isTranscribing, setIsTranscribing] = useState<boolean>(false);
+  const [pinRequired, setPinRequired] = useState<boolean>(false);
+  const [accessPin, setAccessPin] = useState<string>("");
   const [isRecalculating, setIsRecalculating] = useState<boolean>(false);
   const [recalcToast, setRecalcToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -46,15 +49,36 @@ export default function HomePage() {
   const [showHistory, setShowHistory] = useState<boolean>(false);
   const [showMobilePhotoDrawer, setShowMobilePhotoDrawer] = useState<boolean>(false);
 
-  // Load recent games from localStorage
+  // Load recent games & saved Access PIN from localStorage, and check if server requires PIN
   useEffect(() => {
     try {
       const raw = localStorage.getItem(HISTORY_KEY);
       if (raw) setHistory(JSON.parse(raw));
+      const savedPin = localStorage.getItem(ACCESS_PIN_KEY);
+      if (savedPin) setAccessPin(savedPin);
     } catch {
       // ignore storage errors
     }
+
+    fetch("/api/transcribe")
+      .then((r) => r.json())
+      .then((d: { pinRequired?: boolean }) => {
+        if (d.pinRequired) setPinRequired(true);
+      })
+      .catch(() => {
+        // ignore status check error
+      });
   }, []);
+
+  const handleChangeAccessPin = (pin: string) => {
+    setAccessPin(pin);
+    try {
+      if (pin) localStorage.setItem(ACCESS_PIN_KEY, pin);
+      else localStorage.removeItem(ACCESS_PIN_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   // Auto-dismiss recalculation toast
   useEffect(() => {
@@ -122,9 +146,15 @@ export default function HomePage() {
     setIsTranscribing(true);
     setError(null);
     try {
+      const reqHeaders: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (accessPin.trim()) {
+        reqHeaders["x-access-code"] = accessPin.trim();
+      }
       const res = await fetch("/api/transcribe", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: reqHeaders,
         body: JSON.stringify({
           images: pages.map((p) => ({ base64: p.base64, mimeType: p.mimeType })),
           model: selectedModel,
@@ -133,7 +163,7 @@ export default function HomePage() {
       // Read as text first: if the platform (e.g. Cloud Run timeout) returns plain text,
       // show it as a readable error instead of a JSON parse failure.
       const rawText = await res.text();
-      let data: { error?: string } & Partial<TranscribedScoresheet>;
+      let data: { error?: string; requiresPin?: boolean } & Partial<TranscribedScoresheet>;
       try {
         data = JSON.parse(rawText);
       } catch {
@@ -142,6 +172,9 @@ export default function HomePage() {
             ? "The server timed out waiting for the vision model. Please try again."
             : `Server error (${res.status}): ${rawText.slice(0, 160)}`
         );
+      }
+      if (data.requiresPin) {
+        setPinRequired(true);
       }
       if (!res.ok) {
         throw new Error(data.error || `Failed to transcribe scoresheet (${res.status})`);
@@ -341,6 +374,9 @@ export default function HomePage() {
           onChangePages={setPages}
           selectedModel={selectedModel}
           onChangeModel={setSelectedModel}
+          pinRequired={pinRequired}
+          accessPin={accessPin}
+          onChangeAccessPin={handleChangeAccessPin}
           onTranscribeImages={handleTranscribeImages}
           onParseRawText={handleParseRawText}
           isTranscribing={isTranscribing}

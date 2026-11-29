@@ -11,6 +11,7 @@ import {
   Sparkles,
   FileCode2,
   Loader2,
+  KeyRound,
 } from "lucide-react";
 import {
   fileToDataUrl,
@@ -23,6 +24,9 @@ interface UploadPanelProps {
   onChangePages: (pages: PreparedPageImage[]) => void;
   selectedModel: string;
   onChangeModel: (model: string) => void;
+  pinRequired: boolean;
+  accessPin: string;
+  onChangeAccessPin: (pin: string) => void;
   onTranscribeImages: () => Promise<void>;
   onParseRawText: (rawText: string) => void;
   isTranscribing: boolean;
@@ -55,6 +59,9 @@ export function UploadPanel({
   onChangePages,
   selectedModel,
   onChangeModel,
+  pinRequired,
+  accessPin,
+  onChangeAccessPin,
   onTranscribeImages,
   onParseRawText,
   isTranscribing,
@@ -268,7 +275,7 @@ export function UploadPanel({
                 ))}
               </div>
 
-              <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
                 <label className="flex items-center gap-2 text-xs text-slate-400">
                   <span className="shrink-0 font-medium">Vision Model:</span>
                   <select
@@ -284,6 +291,21 @@ export function UploadPanel({
                     ))}
                   </select>
                 </label>
+
+                {pinRequired && (
+                  <label className="flex items-center gap-2 text-xs text-slate-400">
+                    <KeyRound className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                    <span className="shrink-0 font-medium">Access PIN:</span>
+                    <input
+                      type="password"
+                      value={accessPin}
+                      onChange={(e) => onChangeAccessPin(e.target.value)}
+                      placeholder="Enter PIN (saved locally)"
+                      disabled={isTranscribing}
+                      className="w-40 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
+                    />
+                  </label>
+                )}
               </div>
 
               <button

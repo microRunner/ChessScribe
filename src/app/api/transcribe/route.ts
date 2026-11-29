@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { timingSafeEqual } from "crypto";
 import { GoogleGenAI } from "@google/genai";
 import {
   SCORESHEET_RESPONSE_SCHEMA,
@@ -15,8 +16,71 @@ interface TranscribeRequestBody {
   model?: string;
 }
 
+// Simple per-instance IP rate limiter (default: 10 requests per 10 minutes per IP)
+const RATE_WINDOW_MS = 10 * 60 * 1000;
+const RATE_MAX_REQUESTS = Number(process.env.RATE_LIMIT_MAX || 10);
+const ipHits = new Map<string, number[]>();
+
+function isRateLimited(ip: string): boolean {
+  const now = Date.now();
+  const recent = (ipHits.get(ip) || []).filter((t) => now - t < RATE_WINDOW_MS);
+  if (recent.length >= RATE_MAX_REQUESTS) {
+    ipHits.set(ip, recent);
+    return true;
+  }
+  recent.push(now);
+  ipHits.set(ip, recent);
+  return false;
+}
+
+function safeEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
+
+/**
+ * Lightweight status endpoint so the UI knows whether an Access PIN is required.
+ */
+export async function GET() {
+  return NextResponse.json({
+    pinRequired: Boolean(process.env.APP_ACCESS_CODE?.trim()),
+  });
+}
+
 export async function POST(req: NextRequest) {
   try {
+    // 1. Optional Access PIN check (set APP_ACCESS_CODE in Cloud Run env vars)
+    const requiredPin = process.env.APP_ACCESS_CODE?.trim();
+    if (requiredPin) {
+      const providedPin = (req.headers.get("x-access-code") || "").trim();
+      if (!providedPin || !safeEqual(providedPin, requiredPin)) {
+        return NextResponse.json(
+          {
+            error: "Invalid or missing Access PIN. Enter your ChessScribe PIN to analyze photos.",
+            requiresPin: true,
+          },
+          { status: 401 }
+        );
+      }
+    }
+
+    // 2. Per-IP rate limiting
+    const forwarded = req.headers.get("x-forwarded-for");
+    const clientIp =
+      forwarded?.split(",")[0]?.trim() ||
+      req.headers.get("x-real-ip") ||
+      "unknown";
+    if (isRateLimited(clientIp)) {
+      return NextResponse.json(
+        {
+          error: `Rate limit reached (max ${RATE_MAX_REQUESTS} scans per 10 minutes). Please wait a few minutes and try again.`,
+        },
+        { status: 429 }
+      );
+    }
+
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
       return NextResponse.json(

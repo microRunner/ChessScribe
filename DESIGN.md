@@ -199,7 +199,7 @@ When the user clicks a candidate option, picks any other legal move from the dro
 - **Build:** Multi-stage `Dockerfile` (Node 22 Alpine → `npm ci` → `next build` with `output: "standalone"` → minimal runner as non-root user on port `8080`). `.dockerignore` keeps `.env*`, `node_modules`, `.next`, and `.git` out of the image.
 - **Continuous deploy:** Cloud Build trigger on GitHub `main` → builds the Dockerfile → rolls out a new Cloud Run revision. Every `git push` to `main` deploys.
 - **Secrets:** `GEMINI_API_KEY` is a Cloud Run environment variable; locally it lives in `.env.local` (git-ignored).
-- **Cost controls (recommended):** prepaid Gemini balance with auto-recharge off, Cloud Run max instances 1–2 and min 0, Gemini API per-minute/per-day quotas, an Artifact Registry cleanup policy (keep last few images), and a GCP budget alert. The public URL currently has **no access control**; an access PIN / rate limit on `/api/transcribe` is a planned follow-up.
+- **Access control & cost controls:** `/api/transcribe` supports an optional **`APP_ACCESS_CODE`** env var (constant-time header check `x-access-code`, saved once in browser `localStorage` so you don't retype it) and a built-in per-IP rate limiter (`RATE_LIMIT_MAX`, default 10 scans per 10 minutes). Pair with a prepaid Gemini balance (auto-recharge off), Cloud Run max instances 1–2 / min 0, Gemini API quotas, Artifact Registry cleanup policy, and a GCP budget alert.
 
 ---
 
@@ -268,4 +268,3 @@ chess_annotations/
 - **Stockfish WASM tie-breaking:** Rank remaining equally legal branches by chess plausibility when handwriting doesn't distinguish them.
 - **Scoresheet row bounding boxes:** Auto-highlight and crop the exact handwritten line for the currently selected move.
 - **Lichess Study OAuth:** Push games directly into a Lichess Study.
-- **Access control for the public URL:** Access PIN (`APP_ACCESS_CODE`) and per-IP rate limiting on `/api/transcribe`.
