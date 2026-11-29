@@ -29,7 +29,7 @@ const ACCESS_PIN_KEY = "chessscribe_access_pin_v1";
 
 export default function HomePage() {
   const [pages, setPages] = useState<PreparedPageImage[]>([]);
-  const [selectedModel, setSelectedModel] = useState<string>("gemini-3.8-flash");
+  const [selectedModel, setSelectedModel] = useState<string>("gemini-4-hydrogen");
   const [scoresheet, setScoresheet] = useState<TranscribedScoresheet | null>(null);
   const [solved, setSolved] = useState<SolvedGame | null>(null);
   const [headers, setHeaders] = useState<PgnHeaders>(DEFAULT_PGN_HEADERS);

@@ -101,7 +101,7 @@ export async function POST(req: NextRequest) {
     }
 
     const ai = new GoogleGenAI({ apiKey });
-    const modelName = body.model || process.env.GEMINI_MODEL || "gemini-3.8-flash";
+    const modelName = body.model || process.env.GEMINI_MODEL || "gemini-4-hydrogen";
 
     const isMultiPage = body.images.length > 1;
     const parts: Array<
@@ -130,9 +130,12 @@ export async function POST(req: NextRequest) {
 
     // Cloud Run kills requests at 300s and returns a plain-text 504. Keep each Gemini
     // attempt well under that so primary + one fallback still fit, and we always reply with JSON.
-    const ATTEMPT_TIMEOUT_MS = isMultiPage ? 120_000 : 100_000;
+    const ATTEMPT_TIMEOUT_MS = isMultiPage ? 150_000 : 120_000;
 
-    const runTranscription = async (targetModel: string) => {
+    const runTranscription = async (
+      targetModel: string,
+      thinkingBudget?: number
+    ) => {
       const t0 = Date.now();
       let timer: ReturnType<typeof setTimeout> | undefined;
       const timeout = new Promise<never>((_, reject) => {
@@ -142,42 +145,43 @@ export async function POST(req: NextRequest) {
         );
       });
 
+      const config: Record<string, unknown> = {
+        systemInstruction: SCORESHEET_SYSTEM_PROMPT,
+        responseMimeType: "application/json",
+        responseSchema: SCORESHEET_RESPONSE_SCHEMA,
+        temperature: 0.1,
+        // Long 2-page games (100+ moves / 200+ plies) need generous output headroom so JSON never truncates.
+        maxOutputTokens: 32768,
+      };
+      if (typeof thinkingBudget === "number") {
+        config.thinkingConfig = { thinkingBudget };
+      }
+
       let response;
       try {
         response = await Promise.race([
           ai.models.generateContent({
             model: targetModel,
             contents: [{ role: "user", parts }],
-            config: {
-              systemInstruction: SCORESHEET_SYSTEM_PROMPT,
-              responseMimeType: "application/json",
-              responseSchema: SCORESHEET_RESPONSE_SCHEMA,
-              temperature: 0.1,
-              // Long 2-page games (100+ moves / 200+ plies) need generous output headroom so JSON never truncates.
-              maxOutputTokens: 32768,
-              // Disable hidden thinking tokens: Gemini does pure visual transcription
-              // while our deterministic chess.js solver handles all chess logic.
-              // This cuts latency from 75-300s down to ~25-40s and lowers API cost.
-              thinkingConfig: { thinkingBudget: 0 },
-            },
+            config,
           }),
           timeout,
         ]);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         console.error(
-          `[/api/transcribe] model=${targetModel} failed after ${Date.now() - t0}ms: ${msg}`
+          `[/api/transcribe] model=${targetModel} budget=${thinkingBudget ?? "default"} failed after ${Date.now() - t0}ms: ${msg}`
         );
-        return null;
+        return { data: null, timedOut: /Timed out/i.test(msg) };
       } finally {
         clearTimeout(timer);
       }
       console.log(
-        `[/api/transcribe] model=${targetModel} responded in ${Date.now() - t0}ms`
+        `[/api/transcribe] model=${targetModel} budget=${thinkingBudget ?? "default"} responded in ${Date.now() - t0}ms`
       );
 
       const text = response.text;
-      if (!text) return null;
+      if (!text) return { data: null, timedOut: false };
 
       let parsed: {
         headers?: TranscribedScoresheet["headers"];
@@ -188,7 +192,7 @@ export async function POST(req: NextRequest) {
         parsed = JSON.parse(text);
       } catch {
         console.error(`[/api/transcribe] model=${targetModel} returned invalid JSON`);
-        return null;
+        return { data: null, timedOut: false };
       }
 
       // Sanitize plies: strip any trailing resignation/result text that slipped into plies
@@ -230,30 +234,66 @@ export async function POST(req: NextRequest) {
       );
 
       return {
-        headers: parsed.headers || {},
-        plies: cleanedPlies,
-        warnings: parsed.warnings || [],
+        data: {
+          headers: parsed.headers || {},
+          plies: cleanedPlies,
+          warnings: parsed.warnings || [],
+        },
+        timedOut: false,
       };
     };
 
-    let result = await runTranscription(modelName);
+    // Gemini 4 models (e.g. gemini-4-neon) work best with default thinking (capping them low
+    // can trigger empty "plies": [] responses). Gemini 3.8 Flash uses a small bounded budget (512).
+    const defaultBudgetFor = (m: string): number | undefined => {
+      if (m.startsWith("gemini-4")) return undefined;
+      if (m === "gemini-3.5-flash") return 0;
+      return 512;
+    };
+
+    const primaryBudget = defaultBudgetFor(modelName);
+    const firstAttempt = await runTranscription(modelName, primaryBudget);
+    let result = firstAttempt.data;
 
     // Guard against intermittent empty/truncated vision responses:
-    // if fewer than 2 plies were returned, automatically retry once with fallback model
+    // First retry the SAME model so a transient empty response doesn't silently downgrade OCR quality.
+    if ((!result || result.plies.length < 2) && !firstAttempt.timedOut) {
+      const retryBudget = modelName.startsWith("gemini-4")
+        ? undefined
+        : modelName === "gemini-3.5-flash"
+        ? 256
+        : 1024;
+      console.warn(
+        `[/api/transcribe] ${modelName} returned only ${result?.plies.length ?? 0} plies; retrying ${modelName} (budget=${retryBudget ?? "default"})...`
+      );
+      const sameModelRetry = await runTranscription(modelName, retryBudget);
+      if (
+        sameModelRetry.data &&
+        sameModelRetry.data.plies.length > (result?.plies.length ?? 0)
+      ) {
+        result = sameModelRetry.data;
+      }
+    }
+
+    // Final fallback to a secondary model if the primary model still failed or timed out
     if (!result || result.plies.length < 2) {
       const fallbackModel =
-        modelName === "gemini-3.8-flash"
-          ? "gemini-3.5-flash"
-          : "gemini-3.8-flash";
+        modelName === "gemini-4-hydrogen"
+          ? "gemini-4-neon"
+          : "gemini-4-hydrogen";
+      const fallbackBudget = defaultBudgetFor(fallbackModel);
       console.warn(
-        `[/api/transcribe] ${modelName} returned only ${result?.plies.length ?? 0} plies; retrying with ${fallbackModel}...`
+        `[/api/transcribe] ${modelName} still returned only ${result?.plies.length ?? 0} plies; falling back to ${fallbackModel}...`
       );
-      const retryResult = await runTranscription(fallbackModel);
-      if (retryResult && retryResult.plies.length > (result?.plies.length ?? 0)) {
+      const retryResult = await runTranscription(fallbackModel, fallbackBudget);
+      if (
+        retryResult.data &&
+        retryResult.data.plies.length > (result?.plies.length ?? 0)
+      ) {
         result = {
-          ...retryResult,
+          ...retryResult.data,
           warnings: [
-            ...(retryResult.warnings || []),
+            ...(retryResult.data.warnings || []),
             `Auto-retried with ${fallbackModel} after ${modelName} returned an incomplete read.`,
           ],
         };
