@@ -4,7 +4,7 @@
 
 Snap a photo of your paper scoresheet after an over-the-board game, let ChessScribe read the handwriting and validate every single move against real chess rules, visually resolve any rare ambiguities with a single click, and export a 100% legal PGN ready for Lichess or Chess.com.
 
-![ChessScribe interactive review workspace showing colored candidate arrows, move list, and original scoresheet side-by-side](docs/screenshots/hitl-review.png)
+![ChessScribe interactive review workspace showing colored candidate arrows, move list, and original scoresheet side-by-side](docs/screenshots/hitl-workspace.png)
 
 ---
 
@@ -41,7 +41,7 @@ From a real Under-8 junior tournament scoresheet—complete with crossed-out mov
 
 | 1. Snap a Photo of the Handwritten Sheet | 2. Visually Resolve Only the Red Ambiguities |
 | :---: | :---: |
-| <img src="docs/screenshots/scoresheet-input.jpg" alt="Handwritten junior chess tournament scoresheet" width="320" /> | <img src="docs/screenshots/hitl-review.png" alt="ChessScribe visual HITL review with colored arrows" width="620" /> |
+| <img src="docs/screenshots/scoresheet-sample.jpg" alt="Handwritten junior chess tournament scoresheet" width="320" /> | <img src="docs/screenshots/hitl-workspace.png" alt="ChessScribe visual HITL review with colored arrows" width="620" /> |
 
 ---
 
