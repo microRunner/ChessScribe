@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Upload,
   Camera,
@@ -12,6 +12,7 @@ import {
   FileCode2,
   Loader2,
   KeyRound,
+  X,
 } from "lucide-react";
 import {
   fileToDataUrl,
@@ -69,8 +70,91 @@ export function UploadPanel({
 }: UploadPanelProps) {
   const [tab, setTab] = useState<"photo" | "text">("photo");
   const [rawText, setRawText] = useState("");
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  const stopCamera = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    setCameraOpen(false);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+      }
+    };
+  }, []);
+
+  // Attach active stream once the camera modal mounts
+  useEffect(() => {
+    if (cameraOpen && videoRef.current && streamRef.current) {
+      videoRef.current.srcObject = streamRef.current;
+      void videoRef.current.play().catch(() => {});
+    }
+  }, [cameraOpen]);
+
+  const openRearCamera = async () => {
+    setCameraError(null);
+    if (
+      typeof navigator !== "undefined" &&
+      navigator.mediaDevices &&
+      typeof navigator.mediaDevices.getUserMedia === "function"
+    ) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: "environment" },
+            width: { ideal: 2048 },
+            height: { ideal: 1536 },
+          },
+          audio: false,
+        });
+        streamRef.current = stream;
+        setCameraOpen(true);
+        return;
+      } catch {
+        // Permission denied or camera unavailable — fall back to native capture input
+        setCameraError(
+          "Direct camera access was blocked — falling back to system picker."
+        );
+      }
+    }
+    cameraInputRef.current?.click();
+  };
+
+  const snapPhotoFromCamera = async () => {
+    const video = videoRef.current;
+    if (!video || video.videoWidth === 0) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const rawUrl = canvas.toDataURL("image/jpeg", 0.92);
+    stopCamera();
+
+    const processed = await processImageDataUrl(rawUrl, 0);
+    onChangePages([
+      ...pages,
+      {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        name: `scoresheet-${pages.length + 1}.jpg`,
+        dataUrl: processed.dataUrl,
+        base64: processed.base64,
+        mimeType: processed.mimeType,
+        rotation: 0,
+      },
+    ]);
+  };
 
   const handleFiles = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
@@ -178,7 +262,7 @@ export function UploadPanel({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  cameraInputRef.current?.click();
+                  void openRearCamera();
                 }}
                 className="flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-600/20 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-600/30 transition"
               >
@@ -191,7 +275,7 @@ export function UploadPanel({
               type="file"
               accept="image/*"
               multiple
-              className="hidden"
+              className="sr-only"
               onChange={(e) => {
                 void handleFiles(e.target.files);
                 e.target.value = "";
@@ -202,7 +286,7 @@ export function UploadPanel({
               type="file"
               accept="image/*"
               capture="environment"
-              className="hidden"
+              className="sr-only"
               onChange={(e) => {
                 void handleFiles(e.target.files);
                 e.target.value = "";
@@ -359,9 +443,60 @@ export function UploadPanel({
         </div>
       )}
 
+      {cameraError && (
+        <div className="mt-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-200">
+          {cameraError}
+        </div>
+      )}
+
       {error && (
         <div className="mt-4 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200">
           {error}
+        </div>
+      )}
+
+      {/* Live Rear-Camera Capture Modal */}
+      {cameraOpen && (
+        <div className="fixed inset-0 z-50 flex flex-col bg-black/95">
+          <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+            <span className="text-sm font-semibold text-white">
+              Take Scoresheet Photo
+            </span>
+            <button
+              type="button"
+              onClick={stopCamera}
+              className="rounded-lg bg-slate-800 p-1.5 text-slate-300 hover:bg-slate-700"
+              title="Close camera"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="relative flex flex-1 items-center justify-center overflow-hidden p-2">
+            <video
+              ref={videoRef}
+              autoPlay
+              playsInline
+              muted
+              className="max-h-full max-w-full rounded-lg object-contain"
+            />
+          </div>
+          <div className="flex items-center justify-center gap-3 border-t border-slate-800 bg-slate-950 p-4">
+            <button
+              type="button"
+              onClick={stopCamera}
+              className="rounded-xl border border-slate-700 bg-slate-800 px-4 py-2.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => void snapPhotoFromCamera()}
+              className="flex items-center gap-2 rounded-xl bg-emerald-600 px-6 py-2.5 text-sm font-semibold text-white shadow-lg hover:bg-emerald-500"
+            >
+              <Camera className="h-4 w-4" />
+              <span>Capture Photo</span>
+            </button>
+          </div>
         </div>
       )}
     </div>

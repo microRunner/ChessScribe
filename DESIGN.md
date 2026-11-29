@@ -59,7 +59,7 @@ flowchart LR
 ## 4. Stage 1: Multi-Page Ingestion & Gemini Vision Transcription
 
 ### 4.1 Upload & Preprocessing (Client-Side)
-- Accept 1 or more images (`image/*`) via drag-and-drop, file picker (**Choose File(s)**), or direct mobile camera (**Take Photo**, `capture="environment"`).
+- Accept 1 or more images (`image/*`) via drag-and-drop, file picker (**Choose File(s)**), or direct rear-camera capture (**Take Photo**, using `navigator.mediaDevices.getUserMedia` with `facingMode: "environment"` and a live viewfinder modal, falling back to `<input capture="environment">` if camera permissions are denied).
 - Allow users to **reorder pages** (e.g., Page 1: moves 1–40, Page 2: moves 41–75) and **rotate** sideways photos before submitting.
 - Resize/compress large phone photos client-side (e.g., max 2048px on the longest edge, JPEG quality ~0.85) to keep upload fast and API latency low without losing handwriting legibility.
 - Also provide a **"Paste Raw Moves"** tab so users (and developers during testing) can bypass OCR and feed raw/noisy move text directly into the solver.

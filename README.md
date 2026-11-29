@@ -2,6 +2,9 @@
 
 **Turn handwritten chess scoresheets into clean, Lichess-ready PGN—in seconds.**
 
+🚀 **Live App:** **[https://chessscribe-570480688616.europe-west1.run.app](https://chessscribe-570480688616.europe-west1.run.app)**
+*(Photo scanning is protected by an Access PIN to keep API costs under control—if you'd like to try it, email the author at [rahilgupta017@gmail.com](mailto:rahilgupta017@gmail.com) for a PIN! You can also try the **Paste Raw / Noisy Moves** tab immediately with no PIN required.)*
+
 Snap a photo of your paper scoresheet after an over-the-board game, let ChessScribe read the handwriting and validate every single move against real chess rules, visually resolve any rare ambiguities with a single click, and export a 100% legal PGN ready for Lichess or Chess.com.
 
 ![ChessScribe interactive review workspace showing colored candidate arrows, move list, and original scoresheet side-by-side](docs/screenshots/hitl-workspace.png)
