@@ -57,73 +57,105 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const response = await ai.models.generateContent({
-      model: modelName,
-      contents: [{ role: "user", parts }],
-      config: {
-        systemInstruction: SCORESHEET_SYSTEM_PROMPT,
-        responseMimeType: "application/json",
-        responseSchema: SCORESHEET_RESPONSE_SCHEMA,
-        temperature: 0.1,
-      },
-    });
+    const runTranscription = async (targetModel: string) => {
+      const response = await ai.models.generateContent({
+        model: targetModel,
+        contents: [{ role: "user", parts }],
+        config: {
+          systemInstruction: SCORESHEET_SYSTEM_PROMPT,
+          responseMimeType: "application/json",
+          responseSchema: SCORESHEET_RESPONSE_SCHEMA,
+          temperature: 0.1,
+        },
+      });
 
-    const text = response.text;
-    if (!text) {
+      const text = response.text;
+      if (!text) return null;
+
+      const parsed = JSON.parse(text) as {
+        headers?: TranscribedScoresheet["headers"];
+        plies?: Array<Omit<TranscribedPly, "plyIndex">>;
+        warnings?: string[];
+      };
+
+      // Sanitize plies: strip any trailing resignation/result text that slipped into plies
+      const rawPlies = parsed.plies || [];
+      const cleanedPlies: TranscribedPly[] = [];
+
+      for (const p of rawPlies) {
+        const rawStr = (p.raw || "").trim();
+        if (isGameResultText(rawStr)) {
+          break;
+        }
+        const isPlaceholder =
+          rawStr === "*" || rawStr === "?" || rawStr === "???";
+        const idx = cleanedPlies.length;
+        cleanedPlies.push({
+          plyIndex: idx,
+          moveNumber: Math.floor(idx / 2) + 1,
+          side: idx % 2 === 0 ? "w" : "b",
+          raw: isPlaceholder ? "" : rawStr,
+          alternatives: Array.isArray(p.alternatives)
+            ? p.alternatives.map((a) => String(a).trim()).filter(Boolean)
+            : [],
+          confidence:
+            typeof p.confidence === "number"
+              ? Math.max(0, Math.min(1, p.confidence))
+              : isPlaceholder
+              ? 0.1
+              : 0.8,
+          illegible: Boolean(p.illegible) || isPlaceholder,
+          pageIndex:
+            typeof p.pageIndex === "number"
+              ? Math.max(0, Math.min(body.images.length - 1, p.pageIndex))
+              : 0,
+        });
+      }
+
+      console.log(
+        `[/api/transcribe] model=${targetModel} rawPlies=${rawPlies.length} cleanedPlies=${cleanedPlies.length}`
+      );
+
+      return {
+        headers: parsed.headers || {},
+        plies: cleanedPlies,
+        warnings: parsed.warnings || [],
+      };
+    };
+
+    let result = await runTranscription(modelName);
+
+    // Guard against intermittent empty/truncated vision responses:
+    // if fewer than 2 plies were returned, automatically retry once with fallback model
+    if (!result || result.plies.length < 2) {
+      const fallbackModel =
+        modelName === "gemini-3.8-flash"
+          ? "gemini-3.5-flash"
+          : "gemini-3.8-flash";
+      console.warn(
+        `[/api/transcribe] ${modelName} returned only ${result?.plies.length ?? 0} plies; retrying with ${fallbackModel}...`
+      );
+      const retryResult = await runTranscription(fallbackModel);
+      if (retryResult && retryResult.plies.length > (result?.plies.length ?? 0)) {
+        result = {
+          ...retryResult,
+          warnings: [
+            ...(retryResult.warnings || []),
+            `Auto-retried with ${fallbackModel} after ${modelName} returned an incomplete read.`,
+          ],
+        };
+      }
+    }
+
+    if (!result || result.plies.length < 2) {
       return NextResponse.json(
-        { error: "Empty response from Gemini Vision API." },
+        {
+          error:
+            "The vision model could not read moves from this image (returned 0–1 moves). Try rotating/cropping closer or switching the Vision Model to Gemini 3.8 Flash.",
+        },
         { status: 502 }
       );
     }
-
-    const parsed = JSON.parse(text) as {
-      headers?: TranscribedScoresheet["headers"];
-      plies?: Array<Omit<TranscribedPly, "plyIndex">>;
-      warnings?: string[];
-    };
-
-    // Sanitize plies: strip any trailing resignation/result text that slipped into plies
-    const rawPlies = parsed.plies || [];
-    const cleanedPlies: TranscribedPly[] = [];
-
-    for (const p of rawPlies) {
-      const rawStr = (p.raw || "").trim();
-      if (isGameResultText(rawStr)) {
-        break;
-      }
-      const isPlaceholder = rawStr === "*" || rawStr === "?" || rawStr === "???";
-      const idx = cleanedPlies.length;
-      cleanedPlies.push({
-        plyIndex: idx,
-        moveNumber: Math.floor(idx / 2) + 1,
-        side: idx % 2 === 0 ? "w" : "b",
-        raw: isPlaceholder ? "" : rawStr,
-        alternatives: Array.isArray(p.alternatives)
-          ? p.alternatives.map((a) => String(a).trim()).filter(Boolean)
-          : [],
-        confidence:
-          typeof p.confidence === "number"
-            ? Math.max(0, Math.min(1, p.confidence))
-            : isPlaceholder
-            ? 0.1
-            : 0.8,
-        illegible: Boolean(p.illegible) || isPlaceholder,
-        pageIndex:
-          typeof p.pageIndex === "number"
-            ? Math.max(0, Math.min(body.images.length - 1, p.pageIndex))
-            : 0,
-      });
-    }
-
-    console.log(
-      `[/api/transcribe] model=${modelName} rawPlies=${rawPlies.length} cleanedPlies=${cleanedPlies.length}`
-    );
-
-    const result: TranscribedScoresheet = {
-      headers: parsed.headers || {},
-      plies: cleanedPlies,
-      warnings: parsed.warnings || [],
-    };
 
     return NextResponse.json(result);
   } catch (err) {
