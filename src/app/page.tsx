@@ -118,9 +118,21 @@ export default function HomePage() {
           model: selectedModel,
         }),
       });
-      const data = await res.json();
+      // Read as text first: if the platform (e.g. Cloud Run timeout) returns plain text,
+      // show it as a readable error instead of a JSON parse failure.
+      const rawText = await res.text();
+      let data: { error?: string } & Partial<TranscribedScoresheet>;
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        throw new Error(
+          res.status === 504 || /timeout/i.test(rawText)
+            ? "The server timed out waiting for the vision model. Please try again."
+            : `Server error (${res.status}): ${rawText.slice(0, 160)}`
+        );
+      }
       if (!res.ok) {
-        throw new Error(data.error || "Failed to transcribe scoresheet");
+        throw new Error(data.error || `Failed to transcribe scoresheet (${res.status})`);
       }
       applyScoresheet(data as TranscribedScoresheet);
     } catch (err) {

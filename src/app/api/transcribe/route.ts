@@ -57,26 +57,62 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    // Cloud Run kills requests at 300s and returns a plain-text 504. Keep each Gemini
+    // attempt well under that so primary + one fallback still fit, and we always reply with JSON.
+    const ATTEMPT_TIMEOUT_MS = 100_000;
+
     const runTranscription = async (targetModel: string) => {
-      const response = await ai.models.generateContent({
-        model: targetModel,
-        contents: [{ role: "user", parts }],
-        config: {
-          systemInstruction: SCORESHEET_SYSTEM_PROMPT,
-          responseMimeType: "application/json",
-          responseSchema: SCORESHEET_RESPONSE_SCHEMA,
-          temperature: 0.1,
-        },
+      const t0 = Date.now();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`Timed out after ${ATTEMPT_TIMEOUT_MS / 1000}s`)),
+          ATTEMPT_TIMEOUT_MS
+        );
       });
+
+      let response;
+      try {
+        response = await Promise.race([
+          ai.models.generateContent({
+            model: targetModel,
+            contents: [{ role: "user", parts }],
+            config: {
+              systemInstruction: SCORESHEET_SYSTEM_PROMPT,
+              responseMimeType: "application/json",
+              responseSchema: SCORESHEET_RESPONSE_SCHEMA,
+              temperature: 0.1,
+            },
+          }),
+          timeout,
+        ]);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error(
+          `[/api/transcribe] model=${targetModel} failed after ${Date.now() - t0}ms: ${msg}`
+        );
+        return null;
+      } finally {
+        clearTimeout(timer);
+      }
+      console.log(
+        `[/api/transcribe] model=${targetModel} responded in ${Date.now() - t0}ms`
+      );
 
       const text = response.text;
       if (!text) return null;
 
-      const parsed = JSON.parse(text) as {
+      let parsed: {
         headers?: TranscribedScoresheet["headers"];
         plies?: Array<Omit<TranscribedPly, "plyIndex">>;
         warnings?: string[];
       };
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        console.error(`[/api/transcribe] model=${targetModel} returned invalid JSON`);
+        return null;
+      }
 
       // Sanitize plies: strip any trailing resignation/result text that slipped into plies
       const rawPlies = parsed.plies || [];
@@ -151,9 +187,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error:
-            "The vision model could not read moves from this image (returned 0–1 moves). Try rotating/cropping closer or switching the Vision Model to Gemini 3.8 Flash.",
+            "The vision model didn't return moves in time (or returned 0–1 moves), even after retrying with a fallback model. Please try again in a minute, or switch the Vision Model.",
         },
-        { status: 502 }
+        { status: 504 }
       );
     }
 
