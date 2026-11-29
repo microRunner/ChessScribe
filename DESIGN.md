@@ -165,6 +165,27 @@ When the user clicks a candidate option, picks any other legal move from the dro
 - Candidate buttons show **only** moves that keep the game legal to the end ("fits"); every other legal move is available in the dropdown or by dragging a piece.
 - Fixing an earlier move recalculates all downstream moves and often resolves later ambiguities automatically.
 
+#### Worked Example: Move 36 (`R8xg5` vs `R4xg5`)
+In a real 50-move junior tournament game (`Aarav vs Maria`), White reaches Move 36 with **two rooks on the g-file** (`g8` and `g4`) and a Black pawn on `g5`. On paper, the player wrote `8Rxg5` (reversed disambiguator, slightly smudged).
+
+1. **Why it's flagged Red:** Gemini reads `raw: "Rxg5"` with `alternatives: ["8Rxg5", "BRxg5"]`. Both **`R8xg5`** (rook from `g8`) and **`R4xg5`** (rook from `g4`) are legal *and* keep subsequent moves (`36... Kh6 37. Rg7 f5 38. Rg6+ Kh7`) legal—so both branches survive in the beam within the ambiguity margin. ChessScribe stops at Move 36 and draws color-matched arrows on the board for both options.
+2. **You pick `R8xg5`:** Glancing at the zoomable scoresheet on the right, you spot the `8` and click **`R8xg5`** (or drag the `g8` rook to `g5`).
+3. **Instant downstream recalculation (~60ms):**
+   - **Prefix reused:** Moves 1–35 didn't change, so the solver starts directly from the board state before Move 36.
+   - **New board state:** Playing `36. R8xg5` leaves the second rook on **`g4`** (whereas `36. R4xg5` would have left it on `g8`).
+   - **Later moves snap into place:** Three moves later at **Move 39**, the sheet says `4Rg5` (`R4g5`). Because a rook is now actually sitting on `g4`, `39. R4g5` becomes an exact legal match (`cost = 0.0`)—eliminating the downstream branch uncertainty on Moves 39–42 in a single click!
+
+```mermaid
+flowchart TD
+    A["Move 36 (Red): Sheet 'Rxg5' / '8Rxg5'"] --> B["Branch A: 36. R8xg5 (other rook stays on g4)"]
+    A --> C["Branch B: 36. R4xg5 (other rook stays on g8)"]
+    B --> D["User clicks R8xg5 → Prefix 1–35 reused"]
+    D --> E["Live re-solve from Move 36 (~60ms)"]
+    E --> F["Move 39 '4Rg5' matches R4g5 legally (cost 0.0)"]
+    F --> G["Downstream ambiguities cleared automatically"]
+    C -.->|"Pruned after user lock"| H["Move 39 '4Rg5' illegal (no rook on g4)"]
+```
+
 ---
 
 ## 6. Stage 3: Interactive Visual Disambiguation & Replay UI
