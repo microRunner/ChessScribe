@@ -143,7 +143,7 @@ describe("Deterministic Chess Solver (Beam Search)", () => {
   });
 
   it("handles interactive HITL random fit-option selection fast on a noisy 50-move game with alternatives", () => {
-    // Tough real-world junior sheet (Aarav vs Maria) with illegal moves, reversed disambiguators, and Gemini-style alternatives
+    // Tough real-world junior tournament sheet with illegal moves, reversed disambiguators, and Gemini-style alternatives
     const rawToughGame = `
       1. e4 e9 2. Nf3 Nc6 3. Bc4 d6 4. d3 Nf6 5. Bg5 h6
       6. Bxf6 Qxf6 7. bNd2 Bg4 8. h3 Bxf3 9. Nxf3 Nd4 10. Nxd4 exd4
@@ -197,7 +197,7 @@ describe("Deterministic Chess Solver (Beam Search)", () => {
 
       // Verify the locked move took effect and PGN remains 100% legal
       expect(solved.plies[targetPly.plyIndex].san).toBe(chosen.san);
-      const pgn = exportPgn(mergeHeaders({ white: "Aarav", black: "Maria" }), solved);
+      const pgn = exportPgn(mergeHeaders({ white: "Player A", black: "Player B" }), solved);
       const check = new Chess();
       expect(() => check.loadPgn(pgn)).not.toThrow();
     }

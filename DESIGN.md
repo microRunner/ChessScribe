@@ -166,7 +166,7 @@ When the user clicks a candidate option, picks any other legal move from the dro
 - Fixing an earlier move recalculates all downstream moves and often resolves later ambiguities automatically.
 
 #### Worked Example: Move 36 (`R8xg5` vs `R4xg5`)
-In a real 50-move junior tournament game (`Aarav vs Maria`), White reaches Move 36 with **two rooks on the g-file** (`g8` and `g4`) and a Black pawn on `g5`. On paper, the player wrote `8Rxg5` (reversed disambiguator, slightly smudged).
+In a real 50-move junior tournament game, White reaches Move 36 with **two rooks on the g-file** (`g8` and `g4`) and a Black pawn on `g5`. On paper, the player wrote `8Rxg5` (reversed disambiguator, slightly smudged).
 
 1. **Why it's flagged Red:** Gemini reads `raw: "Rxg5"` with `alternatives: ["8Rxg5", "BRxg5"]`. Both **`R8xg5`** (rook from `g8`) and **`R4xg5`** (rook from `g4`) are legal *and* keep subsequent moves (`36... Kh6 37. Rg7 f5 38. Rg6+ Kh7`) legal—so both branches survive in the beam within the ambiguity margin. ChessScribe stops at Move 36 and draws color-matched arrows on the board for both options.
 2. **You pick `R8xg5`:** Glancing at the zoomable scoresheet on the right, you spot the `8` and click **`R8xg5`** (or drag the `g8` rook to `g5`).
@@ -275,7 +275,7 @@ chess_annotations/
    - **Illegible blank cell:** `2. ?` deduced as `Nf3` from `3. Nxe5`.
    - **True unresolved ambiguity + user lock:** `3. Ne2` with no later distinguishing move → flagged `ambiguous` with exactly `Nge2`/`Nce2` as fits; locking `Nce2` clears it.
    - **Real 51-move sheet (Home game):** repairs `nf3`, `2g3`, `l5`, `Dxc3`, `N96`, `9xf6`, `0-0`, `Qe7`→`Qe7+`; PGN round-trips through `chess.js`.
-   - **HITL benchmark (Aarav vs Maria, 50 moves, alternatives on ~30% of plies):** randomly picks "fits" options at three points, re-solves with prefix-resume, checks the lock took effect, PGN stays legal, and each solve finishes under 1.5s.
+   - **HITL benchmark (50-move junior tournament game, alternatives on ~30% of plies):** randomly picks "fits" options at three points, re-solves with prefix-resume, checks the lock took effect, PGN stays legal, and each solve finishes under 1.5s.
 2. **PGN Compatibility Verification:**
    - Validate exported PGN round-trips cleanly through `chess.js` (`loadPgn`) and imports cleanly into Lichess.
 3. **End-to-End Smoke Test:**
