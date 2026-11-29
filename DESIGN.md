@@ -25,11 +25,12 @@ Chess players routinely record tournament and casual games on handwritten paper 
 | **Platform** | Responsive web app (phone browser + desktop) |
 | **State & Auth** | Stateless (no login, no database); optional `localStorage` recent games |
 | **Input** | 1 or multiple photo pages (including 2-column tournament scoresheets), standard English SAN, auto-extracted headers (`White`, `Black`, `Event`, `Date`, `Result`) |
-| **Vision / OCR** | Server-side Gemini Vision API returning structured JSON (top-k visual candidates + confidence per ply) |
+| **Vision / OCR** | Server-side Gemini Vision API returning structured JSON (top-k visual candidates + confidence per ply). Default model **`gemini-3.8-flash`**, user-selectable in the UI (`gemini-4-hydrogen`, `gemini-3.5-flash`); automatic retry with a fallback model if a response contains fewer than 2 plies |
 | **Solver** | Client-side TypeScript (`chess.js`) weighted beam search with fuzzy SAN matching (no Stockfish in v1) |
-| **Review & Replay UI** | Interactive chessboard (`react-chessboard`) with candidate arrows + color-coded move list + zoomable scoresheet image + live downstream re-solve |
+| **Review & Replay UI** | Interactive chessboard (`react-chessboard`) with candidate arrows + color-coded move list + zoomable scoresheet image + live downstream re-solve. **Only Red (ambiguous) moves require review** |
 | **Export** | Download `.pgn` + Copy PGN (no external Lichess API calls) |
-| **Tech Stack** | Next.js (App Router, TypeScript), Tailwind CSS, `chess.js`, `react-chessboard`, `@google/genai` |
+| **Hosting** | Google Cloud Run (`europe-west1`, project `chess-analyzer-497918`), continuously deployed from GitHub `main` via Cloud Build + `Dockerfile`; `GEMINI_API_KEY` set as a Cloud Run environment variable |
+| **Tech Stack** | Next.js 15 (App Router, TypeScript, `output: "standalone"`), Tailwind CSS 4, `chess.js`, `react-chessboard`, `@google/genai`, `vitest` |
 
 ---
 
@@ -42,23 +43,23 @@ flowchart LR
     C -->|"3. Structured Vision Prompt"| D["Gemini Vision API"]
     D -->|"4. Raw Plies + Top-k Visual Guesses + Headers (JSON)"| C
     C -->|"5. Transcription JSON"| B
-    B -->|"6. Run Beam Search (< 50ms)"| E["Client-Side Chess Solver (chess.js)"]
+    B -->|"6. Run Beam Search"| E["Client-Side Chess Solver (chess.js)"]
     E -->|"7. Solved Game + Flagged Ambiguities"| B
-    B -->|"8. User locks a candidate move"| E
+    B -->|"8. User locks a candidate move (prefix-resume re-solve)"| E
     B -->|"9. Download .pgn / Copy PGN"| A
 ```
 
 ### Why Client-Side Solver + Thin Server API?
 - **Security:** The Gemini API key stays strictly server-side in `/api/transcribe`.
-- **Instant feedback:** Because `chess.js` runs directly in the browser, clicking a candidate move or editing a move re-solves the rest of the game in `< 50ms` with zero network round-trips.
-- **Simple deployment:** Single Next.js repo, deployable locally or to Vercel with one environment variable (`GEMINI_API_KEY`).
+- **Fast feedback:** Because `chess.js` runs directly in the browser, re-solving after a user pick needs no network round-trip. Measured in tests: a clean 101-ply sheet solves in **~70ms**; a noisy 50-move sheet with alternatives on ~30% of plies takes **~600ms** initially, and re-solves after a pick in **~5–470ms** (faster the later the picked move, thanks to prefix-resume).
+- **Simple deployment:** Single Next.js repo, packaged by a multi-stage `Dockerfile` and deployed to Cloud Run with one environment variable (`GEMINI_API_KEY`).
 
 ---
 
 ## 4. Stage 1: Multi-Page Ingestion & Gemini Vision Transcription
 
 ### 4.1 Upload & Preprocessing (Client-Side)
-- Accept 1 or more images (`image/jpeg`, `image/png`, `image/webp`) via drag-and-drop, file picker, or mobile camera (`capture="environment"`).
+- Accept 1 or more images (`image/*`) via drag-and-drop or the file picker (on phones the picker also offers the camera).
 - Allow users to **reorder pages** (e.g., Page 1: moves 1–40, Page 2: moves 41–75) and **rotate** sideways photos before submitting.
 - Resize/compress large phone photos client-side (e.g., max 2048px on the longest edge, JPEG quality ~0.85) to keep upload fast and API latency low without losing handwriting legibility.
 - Also provide a **"Paste Raw Moves"** tab so users (and developers during testing) can bypass OCR and feed raw/noisy move text directly into the solver.
@@ -95,10 +96,18 @@ export interface TranscribedPly {
 
 ### 4.3 Vision Prompting Guidelines
 - Explicitly instruct Gemini:
-  - Read **two-column tournament sheets** in order (left column top-to-bottom, then right column top-to-bottom, across pages in order).
+  - Read **1, 2, or 3-column sheets** strictly in move-number order (1 White, 1 Black, 2 White, ...), across pages in order.
   - Ignore crossed-out moves; read the replacement written beside/above them.
-  - **Do not try to validate chess legality**—transcribe what the ink looks like, and whenever a character is unclear (e.g., `e4` vs `e6`, `N` vs `B`, `c` vs `e`), list up to 3–4 visual guesses in `alternatives` and lower `confidence`.
-  - Extract PGN header fields (`White`, `Black`, `Event`, `Date`, `Result`) if present at the top/bottom of the sheet.
+  - **Do not try to validate chess legality**—transcribe what the ink looks like, and whenever a character is unclear (e.g., `e4` vs `e6`, `d5` vs `l5`, `N` vs `B`, `Q` vs `2`, `g` vs `9`), list 1–3 visual guesses in `alternatives` and lower `confidence`.
+  - Don't put result text ("Black resigned", "1-0") into `plies`; record it in `headers.result` (including circled result boxes).
+  - Extract PGN header fields (`White`, `Black`, `Event`, `Date`, `Round`, `Result`) if present.
+
+### 4.4 Server-Side Sanitizing & Retry (`/api/transcribe`)
+- Stop at the first ply that is explicit result text (`1-0`, `0-1`, `1/2-1/2`, `resigned`, `draw`, ...). A standalone `*` is **not** treated as a result.
+- Mid-game placeholders (`*`, `?`, `???`) become `illegible: true` so the solver deduces them from later moves.
+- Recompute `plyIndex`/`moveNumber`/`side` sequentially, and clamp `confidence` and `pageIndex`.
+- If the model returns fewer than 2 plies, automatically retry once with a fallback model (`gemini-3.8-flash`, or `gemini-3.5-flash` if 3.8 was already used). If that also fails, return a clear error instead of an empty game.
+- Log `model`, `rawPlies`, `cleanedPlies` for each call.
 
 ---
 
@@ -107,9 +116,10 @@ export interface TranscribedPly {
 ### 5.1 Core Algorithm & Fast Path
 Rather than greedily committing to a single move at ply $t$, the solver maintains a **beam** of the top $K$ (e.g., $K = 18$, expanding to $32$ around illegible cells) legal game states as it steps from ply $0$ to ply $N-1$:
 
-1. **Exact-Match Fast Path:** When `ply.raw` is high-confidence, not illegible, and unambiguous, attempt `chess.move(normalizedSan)` directly (skipping full legal-move generation). Because `chess.js` rejects both illegal moves and ambiguous SAN (e.g. `Nf3` when two knights can reach `f3`), any tricky ply automatically falls through to full beam expansion. This makes a 100-ply solve run in `< 100ms` client-side.
-2. **Full Expansion (Fallback):** Generate all legal moves $M(s)$ using `chess.js` (`chess.moves({ verbose: true })`), score every legal move against `plies[t]`, and keep the top candidates (using `move()`/`undo()` on a single `Chess` instance).
-3. **Deduplicate & Margin Prune:** Deduplicate next beam states by normalized FEN (piece placement + turn + castling + en passant), prune hopeless states far behind the leading cost (`cost > bestCost + 2.6`), and keep top $K$ states.
+1. **Exact-Match Fast Path:** When `ply.raw` is confident (`>= 0.7`) and not illegible, try `chess.move(normalizedRaw)` directly (cost `0`), plus `chess.move(normalizedAlt)` for each visual alternative (cost `0.3 + 0.15·i`), skipping full legal-move generation. Because `chess.js` rejects both illegal moves and ambiguous SAN (e.g. `Nf3` when two knights can reach `f3`), any tricky ply automatically falls through to full expansion.
+2. **Full Expansion (Fallback):** Generate legal moves as SAN strings (`chess.moves()`, non-verbose, to avoid allocating move objects), score each against `plies[t]`, keep the top 5 per state (up to 32 for illegible cells), and apply them with `move()`/`undo()` on a single `Chess` instance.
+3. **Deduplicate & Margin Prune:** Deduplicate next beam states by normalized FEN (piece placement + turn + castling + en passant), prune states far behind the leader (`cost > bestCost + 2.6`), and keep the top $K$ states ($K = 32$ when the current or previous ply is illegible).
+4. **Prefix-Resume on User Picks:** When the user locks a move at ply $t$, the solver reuses the previous solution for plies $0..t-1$ unchanged and runs beam search only from ply $t$ onward (`previousSolved` + `changedFromPly`).
 
 ### 5.2 Why Lookahead Automatically Fixes Earlier Moves
 Suppose at Move 9 White wrote `Nf3` (ambiguous between `Ngf3` and `Ndf3`), or wrote `e4` instead of `e6`:
@@ -119,22 +129,28 @@ Suppose at Move 9 White wrote `Nf3` (ambiguous between `Ngf3` and `Ndf3`), or wr
 - By the end of the game, the true Move 9 survives as the unique lowest-cost legal game.
 
 ### 5.3 Move Cost Model (Lower = Better)
-First, normalize raw OCR tokens:
-- Trim whitespace, normalize `0-0` / `o-o` → `O-O`, `0-0-0` → `O-O-O`, strip trailing annotations (`!`, `?`, `!?`), normalize `×`/`X` → `x`.
+First, normalize raw OCR tokens (`normalize.ts`):
+- Trim whitespace, strip trailing annotations (`!`, `?`, `.`), normalize `0-0` / `o-o` → `O-O`, `0-0-0` → `O-O-O`, `×`/`X` → `x`, `e8Q` → `e8=Q`.
+- Fix reversed disambiguators: `bNd2` → `Nbd2`, `8Rxg5` → `R8xg5`.
+- Fix common letter/digit misreads: lowercase piece letters (`nf3` → `Nf3`, `bf4` → `Bf4`), `N96` → `Ng6`, `9xf6` → `gxf6`, `2g3` → `Qg3`, `Dxc3` → `Bxc3`.
 
 For a legal move $m$ (with canonical SAN like `Ngf3`, `Bxc6+`, `e6`) and transcribed ply $p$:
 
-| Match Category | Example | Base Cost |
+| Match Category | Example | Cost |
 | :--- | :--- | :---: |
 | **Exact match to `raw`** | `raw="Nf3"`, legal=`Nf3` | `0.0` |
-| **Ambiguous SAN match to `raw`** (matches piece + destination, missing disambiguator) | `raw="Nf3"`, legal=`Ngf3` or `Ndf3` | `0.1` |
-| **Punctuation/capture-only mismatch** (missing/extra `x`, `+`, `#`) | `raw="Bc6"`, legal=`Bxc6+` | `0.25` |
-| **Exact / normalized match to `alternatives[i]`** | `raw="Bf3"`, `alternatives=["Nf3"]`, legal=`Nf3` | `0.4 + 0.15 * i` |
-| **Visual confusion / 1-edit typo** (weighted Levenshtein using handwriting confusion pairs: `e↔c`, `4↔6`, `1↔7`, `3↔5`, `N↔B↔R`, `g↔q`, `a↔d`, `f↔t`) | `raw="e4"`, legal=`e6` | `0.8 – 1.8` |
-| **Illegible / blank cell fallback** (`p.illegible === true` or `p.raw === ""`) | `raw=""`, any legal move | `1.5` (uniform across legal moves so future plies decide) |
-| **Unmatched legal fallback** (last resort when OCR is completely wrong) | `raw="Qh5"`, legal=`a3` | `3.5 + normalizedEditDist` |
+| **Check/mate symbol only** | `raw="Qe7"`, legal=`Qe7+` | `0.05` |
+| **Ambiguous SAN** (missing disambiguator) | `raw="Nf3"`, legal=`Ngf3` | `0.12` |
+| **Capture/check decoration** (missing/extra `x`, `+`, `#`) | `raw="Bc6"`, legal=`Bxc6+` | `0.2` |
+| **Case-only mismatch** | `raw="bxc3"`, legal=`Bxc3` | `0.25` |
+| **Match to `alternatives[i]`** | `alternatives=["Nf3"]`, legal=`Nf3` | `0.3 + 0.15·i` + match cost |
+| **Close handwriting match** (weighted edit distance ≤ 0.65 using confusion pairs: `4↔6`, `1↔7`, `3↔5`, `9↔5`, `9↔8`, `c↔e`, `a↔d`, `g↔9`, `f↔t`, `N↔B↔R`, `Q↔2`, ...) | `raw="e9"`, legal=`e5` | `0.75 – 1.1` |
+| **Same destination square** | `raw="Bf4"`, legal=`Nf4` | `1.0 – 1.55` |
+| **Likely typo** (distance ≤ 1.25) | `raw="e4"`, legal=`e6` | `1.25 – 1.9` |
+| **Illegible / blank cell** | `raw=""`, any legal move | `1.5` (blank, not flagged illegible: `1.6`) — uniform so later plies decide |
+| **Forced repair** (last resort) | `raw="Qh5"`, legal=`a3` | `2.8 + …` |
 
-*(Low OCR `confidence` scales down the penalty of deviating from `raw`, so the solver trusts clear handwriting strongly and repairs blurry handwriting more readily.)*
+*(Illegible cells with a tentative guess are capped at `1.7`. Low OCR `confidence` (< 0.7) discounts deviation penalties, so the solver trusts clear handwriting strongly and repairs blurry handwriting more readily.)*
 
 ### 5.4 Detecting Remaining Ambiguities & HITL Review Policy
 After reaching ply $N-1$, inspect the surviving top paths in the final beam (`costDelta <= 0.35` of the best path):
@@ -145,7 +161,8 @@ After reaching ply $N-1$, inspect the surviving top paths in the final beam (`co
 ### 5.5 User-Locked Overrides & Live Downstream Recalculation
 When the user clicks a candidate option, picks any other legal move from the dropdown, or drags a piece on the board at ply $t$:
 - That ply is added to `lockedMoves: Map<plyIndex, san>`.
-- The UI immediately shows a **"Recalculating downstream moves..."** indicator, re-runs the fast solver (`< 100ms`), displays a confirmation toast with timing and remaining red count, and automatically jumps & scrolls to the next remaining Red ambiguity.
+- The UI immediately shows a **"Recalculating downstream moves..."** indicator, re-runs the solver from ply $t$ (prefix-resume), displays a confirmation banner with timing and remaining red count (e.g. `Set 36. R8xg5 • Recalculated in 42ms (1 left to review)`), and automatically jumps & scrolls to the next remaining Red ambiguity.
+- Candidate buttons show **only** moves that keep the game legal to the end ("fits"); every other legal move is available in the dropdown or by dragging a piece.
 - Fixing an earlier move recalculates all downstream moves and often resolves later ambiguities automatically.
 
 ---
@@ -154,7 +171,7 @@ When the user clicks a candidate option, picks any other legal move from the dro
 
 ### 6.1 Responsive Layout
 - **Desktop:** 3-column workspace — `[Interactive Chessboard]` | `[Color-Coded Move List & Candidate Picker]` | `[Zoomable Scoresheet Viewer]`
-- **Mobile:** Stacked layout with Board pinned at top, Move List / Disambiguation card below, and a quick toggle drawer for the original Scoresheet photo.
+- **Mobile:** Stacked layout — Board, then Move List / Review card, then Scoresheet photo. *(A pinned board and a toggle drawer for the photo are not built yet.)*
 
 ### 6.2 Key Visual Features
 1. **Board Candidate Arrows (Synced with Chips):** When reviewing a ply in **Pick Move (`BEFORE`)** mode, the board shows the position *before* that move with color-coded arrows matching **only the `fits` (surviving) candidate buttons**. Hovering a candidate button dims other arrows and highlights that move's squares. A **Pick Move / Result** toggle switches clearly between `BEFORE` and `AFTER` states.
@@ -173,7 +190,16 @@ When the user clicks a candidate option, picks any other legal move from the dro
 
 - **Copy PGN:** One-click copy of the clean, standard PGN string (headers + numbered SAN moves + result) ready to paste into `lichess.org/paste` or any chess tool.
 - **Download `.pgn`:** Downloads `<White>_vs_<Black>_<Date>.pgn` (or `game.pgn`).
-- **Local History (Optional `localStorage`):** Saves the last ~10 solved PGNs (metadata + PGN text, not full raw images to stay within storage quotas) so users don't lose work on refresh.
+- **Local History (`localStorage`):** Saves the last 10 solved PGNs (label + PGN text, not images) under a **Recent** menu. *(Saved when a sheet is first solved; later HITL edits aren't saved back yet.)*
+
+---
+
+## 7b. Deployment & Cost Controls
+
+- **Build:** Multi-stage `Dockerfile` (Node 22 Alpine → `npm ci` → `next build` with `output: "standalone"` → minimal runner as non-root user on port `8080`). `.dockerignore` keeps `.env*`, `node_modules`, `.next`, and `.git` out of the image.
+- **Continuous deploy:** Cloud Build trigger on GitHub `main` → builds the Dockerfile → rolls out a new Cloud Run revision. Every `git push` to `main` deploys.
+- **Secrets:** `GEMINI_API_KEY` is a Cloud Run environment variable; locally it lives in `.env.local` (git-ignored).
+- **Cost controls (recommended):** prepaid Gemini balance with auto-recharge off, Cloud Run max instances 1–2 and min 0, Gemini API per-minute/per-day quotas, an Artifact Registry cleanup policy (keep last few images), and a GCP budget alert. The public URL currently has **no access control**; an access PIN / rate limit on `/api/transcribe` is a planned follow-up.
 
 ---
 
@@ -182,9 +208,15 @@ When the user clicks a candidate option, picks any other legal move from the dro
 ```text
 chess_annotations/
 ├── DESIGN.md
+├── README.md                   # Setup, tests, Cloud Run deploy steps
+├── Dockerfile                  # Multi-stage standalone build for Cloud Run
+├── .dockerignore
+├── .gitignore
 ├── package.json
-├── next.config.ts
-├── .env.local                  # GEMINI_API_KEY=...
+├── next.config.ts              # output: "standalone"
+├── vitest.config.ts
+├── .env.local.example          # Template for GEMINI_API_KEY / GEMINI_MODEL
+├── .env.local                  # GEMINI_API_KEY=... (git-ignored)
 └── src/
     ├── app/
     │   ├── layout.tsx
@@ -200,8 +232,10 @@ chess_annotations/
     │   └── solver/
     │       ├── normalize.ts    # SAN normalization & handwriting confusion distance
     │       ├── scorer.ts       # Move cost model
-    │       ├── beamSearch.ts   # Core chess.js weighted beam search solver
-    │       └── pgnExport.ts    # Standard Lichess-compatible PGN serializer
+    │       ├── beamSearch.ts   # Core chess.js weighted beam search solver (fast path + prefix-resume)
+    │       ├── pgnExport.ts    # PGN serializer + raw/noisy move-text parser
+    │       └── __tests__/
+    │           └── beamSearch.test.ts  # vitest solver + HITL benchmark tests
     └── components/
         ├── UploadPanel.tsx     # Multi-page uploader, reorder/rotate, raw-text fallback
         ├── ChessBoardPanel.tsx # react-chessboard + candidate arrows + replay controls
@@ -214,13 +248,13 @@ chess_annotations/
 
 ## 9. Testing & Verification Strategy
 
-1. **Deterministic Solver Unit Tests (`vitest`):**
-   - **Ambiguous knight resolved by lookahead:** Move 9 `Nf3` (`Ngf3` vs `Ndf3`), where Move 11 `Ndf6` or `Nd2` forces the right knight.
-   - **Player typo repaired by lookahead:** Player wrote `e4` instead of `e6`, resolved by subsequent `d5`/`exd5`.
-   - **Illegible blank cell:** `raw: "", illegible: true` deduced uniquely from subsequent moves.
-   - **Missing captures & checks:** `Bc6` → `Bxc6+`, `0-0` → `O-O`.
-   - **True unresolved ambiguity:** Two legal moves both valid through end of game → flagged as `ambiguous` with both candidates surfaced.
-   - **User lock & live re-solve:** Locking an alternative candidate updates downstream moves cleanly.
+1. **Deterministic Solver Unit Tests (`vitest`, 6 tests in `beamSearch.test.ts`):**
+   - **Ambiguous knight resolved by lookahead:** `3. Ne2` (`Nge2` vs `Nce2`) resolved because `4. Nxd5` needs the knight still on `c3`.
+   - **Player typo repaired by lookahead:** Black wrote `e4` instead of `e6`, resolved by the French Defense continuation.
+   - **Illegible blank cell:** `2. ?` deduced as `Nf3` from `3. Nxe5`.
+   - **True unresolved ambiguity + user lock:** `3. Ne2` with no later distinguishing move → flagged `ambiguous` with exactly `Nge2`/`Nce2` as fits; locking `Nce2` clears it.
+   - **Real 51-move sheet (Home game):** repairs `nf3`, `2g3`, `l5`, `Dxc3`, `N96`, `9xf6`, `0-0`, `Qe7`→`Qe7+`; PGN round-trips through `chess.js`.
+   - **HITL benchmark (Aarav vs Maria, 50 moves, alternatives on ~30% of plies):** randomly picks "fits" options at three points, re-solves with prefix-resume, checks the lock took effect, PGN stays legal, and each solve finishes under 1.5s.
 2. **PGN Compatibility Verification:**
    - Validate exported PGN round-trips cleanly through `chess.js` (`loadPgn`) and imports cleanly into Lichess.
 3. **End-to-End Smoke Test:**
@@ -234,3 +268,6 @@ chess_annotations/
 - **Stockfish WASM tie-breaking:** Rank remaining equally legal branches by chess plausibility when handwriting doesn't distinguish them.
 - **Scoresheet row bounding boxes:** Auto-highlight and crop the exact handwritten line for the currently selected move.
 - **Lichess Study OAuth:** Push games directly into a Lichess Study.
+- **Access control for the public URL:** Access PIN (`APP_ACCESS_CODE`) and per-IP rate limiting on `/api/transcribe`.
+- **Mobile polish:** Pinned board and a toggle drawer for the scoresheet photo; direct camera capture.
+- **History updates:** Save HITL edits back to the Recent list.
