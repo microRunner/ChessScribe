@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { RotateCcw, History, Crown, Loader2, CheckCircle2, Image as ImageIcon, FilePlus2, X } from "lucide-react";
+import { RotateCcw, History, Crown, Loader2, CheckCircle2, Image as ImageIcon, FilePlus2, X, HelpCircle } from "lucide-react";
 import type { PgnHeaders, SolvedGame, TranscribedScoresheet } from "@/lib/types";
 import type { PreparedPageImage } from "@/lib/vision/imageUtils";
 import { solveScoresheet } from "@/lib/solver/beamSearch";
@@ -16,6 +16,7 @@ import { ChessBoardPanel } from "@/components/ChessBoardPanel";
 import { MoveListPanel } from "@/components/MoveListPanel";
 import { ScoresheetViewer } from "@/components/ScoresheetViewer";
 import { ExportBar } from "@/components/ExportBar";
+import { UserGuideModal } from "@/components/UserGuideModal";
 
 interface SavedGameEntry {
   id: string;
@@ -48,6 +49,7 @@ export default function HomePage() {
   const [currentHistoryId, setCurrentHistoryId] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState<boolean>(false);
   const [showMobilePhotoDrawer, setShowMobilePhotoDrawer] = useState<boolean>(false);
+  const [showGuide, setShowGuide] = useState<boolean>(false);
 
   // Load recent games & saved Access PIN from localStorage, and check if server requires PIN
   useEffect(() => {
@@ -334,6 +336,15 @@ export default function HomePage() {
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            onClick={() => setShowGuide(true)}
+            className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white"
+            title="Open quick user guide"
+          >
+            <HelpCircle className="h-3.5 w-3.5 text-emerald-400" />
+            <span>Guide</span>
+          </button>
+
           {history.length > 0 && (
             <div className="relative">
               <button
@@ -511,6 +522,7 @@ export default function HomePage() {
           )}
         </div>
       )}
+      <UserGuideModal open={showGuide} onClose={() => setShowGuide(false)} />
     </main>
   );
 }

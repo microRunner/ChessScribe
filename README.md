@@ -2,7 +2,7 @@
 
 **Turn handwritten chess scoresheets into clean, Lichess-ready PGN—in seconds.**
 
-🚀 **Live App:** **[https://chessscribe-570480688616.europe-west1.run.app](https://chessscribe-570480688616.europe-west1.run.app)**
+🚀 **Live App:** **[https://chessscribe-570480688616.europe-west1.run.app](https://chessscribe-570480688616.europe-west1.run.app)** · 📖 **[User Guide](./docs/USER_GUIDE.md)**
 *(Photo scanning is protected by an Access PIN to keep API costs under control—if you'd like to try it, email the author at [rahilgupta017@gmail.com](mailto:rahilgupta017@gmail.com) for a PIN! You can also try the **Paste Raw / Noisy Moves** tab immediately with no PIN required.)*
 
 Snap a photo of your paper scoresheet after an over-the-board game, let ChessScribe read the handwriting and validate every single move against real chess rules, visually resolve any rare ambiguities with a single click, and export a 100% legal PGN ready for Lichess or Chess.com.
@@ -94,4 +94,4 @@ ChessScribe ships with a production standalone [Dockerfile](./Dockerfile) config
    - `APP_ACCESS_CODE` *(recommended)* — a PIN to protect your public URL
 4. Click **Create**—every future `git push` to `main` builds and deploys automatically.
 
-For the full technical architecture, beam-search cost model, and roadmap, see [DESIGN.md](./DESIGN.md).
+For step-by-step usage, photo tips, and Lichess import instructions, see the [User Guide](./docs/USER_GUIDE.md). For the full technical architecture, beam-search cost model, and roadmap, see [DESIGN.md](./DESIGN.md).
